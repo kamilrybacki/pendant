@@ -86,10 +86,7 @@ final class CaptureCoordinator {
       paused: paused, cutAt: UserDefaults.standard.object(forKey: Self.lastAudioKey) as? Date)
     self.pausedSince =
       paused ? UserDefaults.standard.object(forKey: Self.pausedSinceKey) as? Date ?? Date() : nil
-    var saved =
-      (try? Data(contentsOf: Self.logFile)).flatMap {
-        try? JSONDecoder().decode(ConversationLog.self, from: $0)
-      } ?? ConversationLog()
+    var saved = log.loadState(ConversationLog.self, from: Self.logFile, or: ConversationLog())
     // A conversation still live at launch was cut by the end of the app, not closed: it ends at
     // the last audio seen, which `audio` saves every few seconds.
     if let live = saved.live {
@@ -98,10 +95,7 @@ final class CaptureCoordinator {
     }
     saved.prune(now: Date())
     self.conversations = saved
-    var away =
-      (try? Data(contentsOf: Self.awayFile)).flatMap {
-        try? JSONDecoder().decode(AwayLog.self, from: $0)
-      } ?? AwayLog()
+    var away = log.loadState(AwayLog.self, from: Self.awayFile, or: AwayLog())
     away.prune(now: Date())
     self.away = away
     self.uplink = StreamUplink(config: config, log: log, notifier: notifier)

@@ -330,3 +330,15 @@ later cut the first. Reads are 5 minutes of audio instead of 30 (`offlineReadChu
 still lose when nothing stops it, for about 1 s of commands per 20 s of transfer; the last
 piece of a read already waits to go on in the next. Rejected adopting the orphan read's data
 (the bytes in flight while the app was dead are gone, so they would land at the wrong `seq`).
+
+## 2026-12-01 Saved state never resets in silence
+
+A build that added a field to the offline manifest could not decode the older file, and
+`try?` turned that into an empty manifest: cursor and pending pieces forgotten, nothing in the
+log. The state files now decode by hand: every key with a safe default gets it, and only the
+keys without one are required (a piece's id, key, range and times; whether an away window was
+recording, since read as paused it would delete what was recorded). An unknown piece state
+asks the user. A file that still cannot be read is moved aside with a dated name and logged
+with its error; the audio files stay. Rejected the synthesized decoder with optional fields
+(every new field would have to stay optional forever) and stopping the app until the file is
+repaired (the pendant's memory keeps filling, and nobody can repair a file on the phone).

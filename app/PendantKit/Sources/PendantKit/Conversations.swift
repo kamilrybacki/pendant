@@ -63,6 +63,21 @@ public struct Conversation: Codable, Equatable, Sendable, Identifiable {
   public func duration(now: Date) -> TimeInterval {
     max(0, (end ?? now).timeIntervalSince(start))
   }
+
+  /// An older file always loads: only id and start are needed, an unknown status reads as
+  /// interrupted.
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    id = try c.decode(UUID.self, forKey: .id)
+    start = try c.decode(Date.self, forKey: .start)
+    end = try c.decodeIfPresent(Date.self, forKey: .end)
+    status =
+      try c.decodeIfPresent(String.self, forKey: .status).flatMap(Status.init) ?? .interrupted
+    bookmarks = try c.decodeIfPresent([Date].self, forKey: .bookmarks) ?? []
+    origin = try c.decodeIfPresent(String.self, forKey: .origin).flatMap(Origin.init)
+    offlineSeconds = try c.decodeIfPresent(Double.self, forKey: .offlineSeconds)
+    submission = try c.decodeIfPresent(Submission.self, forKey: .submission)
+  }
 }
 
 /// The conversations of the last days, newest first, with the summaries the screens show.
@@ -76,6 +91,11 @@ public struct ConversationLog: Codable, Equatable, Sendable {
   /// An empty log.
   public init(conversations: [Conversation] = []) {
     self.conversations = conversations.sorted { $0.start > $1.start }
+  }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    conversations = try c.decodeIfPresent([Conversation].self, forKey: .conversations) ?? []
   }
 
   /// The conversation in progress, if any.

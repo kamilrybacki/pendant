@@ -41,6 +41,21 @@ public struct Submission: Codable, Equatable, Sendable {
     gaveUp = false
   }
 
+  /// An older file always loads: only the id is needed, an unknown status reads as not yet
+  /// read.
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    id = try c.decode(String.self, forKey: .id)
+    url = try c.decodeIfPresent(String.self, forKey: .url)
+    status = try c.decodeIfPresent(String.self, forKey: .status).flatMap(Status.init)
+    transcript = try c.decodeIfPresent(Transcript.self, forKey: .transcript)
+    error = try c.decodeIfPresent(String.self, forKey: .error)
+    checks = try c.decodeIfPresent(Int.self, forKey: .checks) ?? 0
+    nextCheck = try c.decodeIfPresent(Date.self, forKey: .nextCheck)
+    gaveUp = try c.decodeIfPresent(Bool.self, forKey: .gaveUp) ?? false
+    expiresAt = try c.decodeIfPresent(Date.self, forKey: .expiresAt)
+  }
+
   /// Whether the token may still act on it at `now`: until the declared expiry, always when
   /// the server declares none.
   public func reachable(now: Date) -> Bool {

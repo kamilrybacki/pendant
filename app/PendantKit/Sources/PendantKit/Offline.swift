@@ -97,6 +97,17 @@ public struct AwayWindow: Codable, Equatable, Sendable {
     self.submission = submission
   }
 
+  /// An older file always loads. `from` and `recording` are needed: a window that did not say
+  /// whether the app was recording would read as paused and delete what the pendant recorded.
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    from = try c.decode(Date.self, forKey: .from)
+    to = try c.decodeIfPresent(Date.self, forKey: .to)
+    recording = try c.decode(Bool.self, forKey: .recording)
+    conversation = try c.decodeIfPresent(UUID.self, forKey: .conversation)
+    submission = try c.decodeIfPresent(String.self, forKey: .submission)
+  }
+
   /// Whether a moment falls in the window.
   public func contains(_ date: Date) -> Bool {
     date >= from && date <= (to ?? .distantFuture)
@@ -111,6 +122,11 @@ public struct AwayLog: Codable, Equatable, Sendable {
   public static let retentionDays = 30
 
   public init(windows: [AwayWindow] = []) { self.windows = windows }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    windows = try c.decodeIfPresent([AwayWindow].self, forKey: .windows) ?? []
+  }
 
   /// The pendant went away; an open window left by a crash is closed at the same moment.
   public mutating func left(

@@ -262,6 +262,12 @@ Each copy is deleted only when the next one is confirmed. No exceptions for conv
 | App queue | The frame has been sent on the connection to the server. Beyond the configured capacity (30 minutes by default) the oldest audio is lost, and the app reports it |
 | In-memory piece on Nexus | Every 30 s it goes to media (`audio_stream` behaviour) |
 
+The state that tracks this custody (the offline manifest, the conversations, the away log)
+never starts over in silence. An older file always loads, with a default for every key that
+has a safe one; a file that is there but cannot be read is moved aside under a dated name and
+recorded in the log with the decoding error, and the audio files it names stay on the phone
+(`SavedFile`, `OfflineManifest`).
+
 Live forwarding has no per-piece confirmation: a Nexus crash loses at most the last 30 s, as
 today with the Omi app. A real confirmation requires an extension of the contract.
 

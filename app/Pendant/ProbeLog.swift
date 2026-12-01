@@ -35,6 +35,24 @@ final class ProbeLog {
     }
   }
 
+  /// The state saved at `url`, or `empty` when nothing is saved. A file that cannot be read is
+  /// moved aside and recorded with its error, never replaced by an empty state in silence.
+  func loadState<Value: Decodable>(_ type: Value.Type, from url: URL, or empty: Value) -> Value {
+    switch SavedFile.load(type, from: url) {
+    case .absent:
+      return empty
+    case .value(let value):
+      return value
+    case .setAside(let error, let movedTo):
+      record(
+        "stateSetAside",
+        "\(url.lastPathComponent) unreadable, "
+          + (movedTo.map { "moved to \($0.lastPathComponent)" } ?? "could not be moved")
+          + ": \(error)")
+      return empty
+    }
+  }
+
   private func append(_ line: Data) throws {
     if !FileManager.default.fileExists(atPath: fileURL.path(percentEncoded: false)) {
       try Data().write(to: fileURL)

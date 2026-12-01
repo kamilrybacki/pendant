@@ -25,67 +25,9 @@ final class OfflineSync {
   }
 
   /// A piece waiting on the phone.
-  struct Piece: Codable, Equatable, Identifiable {
-    enum State: String, Codable {
-      /// To send.
-      case pending
-      /// For the user to decide: the app did not know what it was doing when it was recorded.
-      case asking
-      /// The server refused it for good (422, 413): sending it again would fail again.
-      case rejected
-      /// The phone heard no speech in it: kept for `offlineSpeechlessDays`, for the user to
-      /// send or delete, then deleted.
-      case speechless
-    }
-    let id: UUID
-    let key: String
-    let seqFirst: UInt64
-    let seqLast: UInt64
-    let startedAt: Date
-    let endedAt: Date
-    let seconds: Double
-    /// The runs of audio: when each starts and how many frames it has.
-    let spans: [Span]
-    /// The submission of the conversation it fills, when any.
-    var continues: String?
-    /// The key of the piece it goes on from, cut only for length: it takes that piece's
-    /// submission as `continues` once the server confirms it.
-    var after: String?
-    var state: State
-    /// Failed uploads so far, and the last reason.
-    var attempts: Int
-    var lastError: String?
-    /// When it was kept without speech, to delete it when its days are over.
-    var keptAt: Date?
-
-    struct Span: Codable, Equatable {
-      let at: Date
-      let frames: Int
-    }
-  }
-
-  /// What is kept on disk between runs.
-  private struct Manifest: Codable {
-    var pieces: [Piece] = []
-    /// The first packet not yet saved as a piece or judged: where the next read starts.
-    var cursor: UInt64?
-    /// The first packet of the read whose bytes are in the read file, until they are cut into
-    /// pieces.
-    var readingFrom: UInt64?
-    /// The last piece of the previous read, kept to go on in the next one.
-    var carry: Carry?
-    var lastSync: Date?
-    var lastDeleted: Date?
-    var deletedSeconds: Double = 0
-    /// Offline audio deleted because it had no speech, in total.
-    var speechlessSeconds: Double = 0
-  }
-
-  /// Packets kept on the phone from `from` on, in a file of their own.
-  private struct Carry: Codable {
-    let from: UInt64
-    let file: String
-  }
+  typealias Piece = OfflineManifest.Piece
+  private typealias Manifest = OfflineManifest
+  private typealias Carry = OfflineManifest.Carry
 
   private(set) var activity: Activity = .idle
   /// Pieces waiting on the phone, to send or to decide.
@@ -136,10 +78,19 @@ final class OfflineSync {
     self.capture = capture
     self.log = log
     self.server = server
-    manifest =
-      (try? Data(contentsOf: Self.manifestURL)).flatMap {
-        try? JSONDecoder().decode(Manifest.self, from: $0)
-      } ?? Manifest()
+    let saved = log.loadState(Manifest.self, from: Self.manifestURL, or: Manifest())
+    // Without its manifest the read file has no start: kept aside, it is not overwritten by
+    // the next read. The pieces' audio files stay where they are.
+    let leftover =
+      (try? FileManager.default.attributesOfItem(atPath: Self.readURL.path(percentEncoded: false))[
+        .size] as? Int) ?? 0
+    if saved.readingFrom == nil, leftover > 0, let aside = SavedFile.setAside(Self.readURL) {
+      log.record(
+        "stateSetAside",
+        "\(Self.readURL.lastPathComponent) without a read in the manifest, moved to "
+          + aside.lastPathComponent)
+    }
+    manifest = saved
     link.onStorageData = { [weak self] bytes in self?.received(bytes) }
     link.onStorageReadEnd = { [weak self] complete in self?.readEnded(complete: complete) }
   }
