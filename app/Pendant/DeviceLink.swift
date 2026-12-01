@@ -86,6 +86,10 @@ final class DeviceLink: NSObject {
   /// someone else's read that arrived meanwhile.
   private var settling: UUID?
   private var strayBytes = 0
+  /// The stop of this process's read that is waiting for the data to go quiet. Its wait ends
+  /// with the read it stopped: a disconnection or a new read clears it, so a wait left over
+  /// from an earlier read never ends a later one that pauses.
+  private var stopping: UUID?
   /// Commands whose answer is an ack (stop at once; advance and clear when the firmware's
   /// storage thread gets to them), so an ack is not taken for a refused read
   /// (`storage.c` at 3.0.21: a read that starts answers with its begin, not with an ack).
@@ -216,6 +220,7 @@ final class DeviceLink: NSObject {
     guard ready, storageSettled, ringRead == nil, !storageReading else { return }
     storageReading = true
     storageReadBegun = false
+    stopping = nil
     log.record("storageRead", "from \(start), \(count) packets")
     write(Storage.Command.read(from: start, count: count), to: OmiGatt.Storage.control)
   }
@@ -224,15 +229,18 @@ final class DeviceLink: NSObject {
   /// read (`storage.c` at 3.0.21), and packets it had queued still arrive: the read ends here
   /// once data has been quiet for `storageStopQuiet`.
   func stopStorageRead() {
-    guard storageReading else { return }
+    guard storageReading, stopping == nil else { return }
+    let id = UUID()
+    stopping = id
     sendStop()
     log.record("storageReadStop")
     lastStorageData = Date()
     Task { [weak self] in
-      while let self, self.storageReading {
+      while let self, self.stopping == id, self.storageReading {
         let quiet = self.config.storageStopQuiet
         let waited = Date().timeIntervalSince(self.lastStorageData)
         if waited >= quiet {
+          self.stopping = nil
           self.storageReading = false
           self.log.record("storageReadStopped")
           self.onStorageReadEnd?(false)
@@ -401,6 +409,7 @@ final class DeviceLink: NSObject {
     finishRingRead(reason: "disconnected")
     storageSettled = false
     settling = nil
+    stopping = nil
     stopAcksPending = 0
     commandAcksPending = 0
     if storageReading {
@@ -551,6 +560,7 @@ final class DeviceLink: NSObject {
       log.record("ringReadDone", "\(code), next \(next)")
       if storageReading {
         storageReading = false
+        stopping = nil
         onStorageReadEnd?(code == .ok)
       }
       finishRingRead(reason: "done")
@@ -571,6 +581,7 @@ final class DeviceLink: NSObject {
         // once it has begun, its end is the done, never an ack.
         if storageReading, !storageReadBegun, code != .ok {
           storageReading = false
+          stopping = nil
           onStorageReadEnd?(false)
         }
       }
