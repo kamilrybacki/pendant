@@ -612,18 +612,19 @@ final class OfflineSync {
         "\(piece.key), HTTP \(status)"
           + (decision.more.map { ", more \($0)" } ?? "")
           + (decision.continues.map { ", continues \($0)" } ?? ""))
-      // An answer of the protocol, also a refusal, is the server there; anything else is not.
-      if [200, 201, 409, 413, 422].contains(status) {
-        health.reached()
-      } else {
+      let answer = PieceAnswer(status: status == 0 ? nil : status)
+      // An answer the app acts on, also a refusal, is the server there; one to retry is not.
+      if answer == .retry {
         health.failed(
           ServerProbeOutcome.classify(httpStatus: status == 0 ? nil : status), audioWaits: true,
           keptFor: capture.config.pendingAudioHours * 3600)
+      } else {
+        health.reached()
       }
-      switch status {
-      case 200, 201:
+      switch answer {
+      case .accepted:
         break
-      case 409:
+      case .busy:
         // The server is still working on the same key: ask again when it says.
         let wait =
           (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After")
@@ -631,13 +632,17 @@ final class OfflineSync {
         problem = String(localized: "The server is still working on this piece.")
         retryLater(after: wait)
         return false
-      case 413, 422:
-        reject(piece, Self.reason(data) ?? String(localized: "The server refused this piece."))
+      case .refused:
+        // It would refuse it again: kept for the user to delete, and the rest goes on.
+        reject(
+          piece,
+          Self.reason(data)
+            ?? String(localized: "The server refused this piece (\(status))."))
         return true
-      default:
+      case .retry:
         fail(
           piece,
-          status == 401
+          status == 401 || status == 403
             ? String(localized: "The server rejected the token.")
             : String(localized: "The server answered with an error (\(status))."))
         retryLater()

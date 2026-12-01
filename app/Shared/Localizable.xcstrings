@@ -4584,12 +4584,12 @@
         }
       }
     },
-    "The server refused this piece." : {
+    "The server refused this piece (%lld)." : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Il server ha rifiutato questo pezzo."
+            "value" : "Il server ha rifiutato questo pezzo (%lld)."
           }
         }
       }

@@ -149,6 +149,17 @@ private func packet(_ seq: UInt64, _ seconds: Double) -> StoredPacket {
     #expect(PieceQueue.next(queue, targets: [:], serverPieces: true)?.piece == queue[2].id)
   }
 
+  @Test func refusesOnlyWhatTheServerWouldRefuseAgain() {
+    #expect(PieceAnswer(status: 201) == .accepted && PieceAnswer(status: 200) == .accepted)
+    #expect(PieceAnswer(status: 409) == .busy)
+    for status in [400, 404, 405, 410, 411, 413, 415, 422] {
+      #expect(PieceAnswer(status: status) == .refused)
+    }
+    for status in [nil, 401, 403, 408, 429, 500, 502, 503, 302] {
+      #expect(PieceAnswer(status: status) == .retry)
+    }
+  }
+
   @Test func dropsTheOldestAudioPastTheBound() {
     let queue = [piece(nil, 10), piece(nil, 0), piece(nil, 5)]
     #expect(PieceQueue.overflow(queue, limit: 200) == [])

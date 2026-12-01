@@ -47,6 +47,31 @@ public struct PieceUpload: Equatable, Sendable {
   }
 }
 
+/// What the app does with the server's answer to the upload of a piece.
+public enum PieceAnswer: Equatable, Sendable {
+  /// 200 or 201: the server has it.
+  case accepted
+  /// 409: the server is still working on the same key; ask again when it says.
+  case busy
+  /// A client error the server would give again (413, 422, 400, 404 and the like): the piece is
+  /// kept as refused, with the server's reason, and the queue goes on.
+  case refused
+  /// The token (401, 403), a server error, too many requests, or no answer: the queue stops and
+  /// tries again later.
+  case retry
+
+  /// The answer for an HTTP status; nil is no answer at all.
+  public init(status: Int?) {
+    switch status {
+    case 200, 201: self = .accepted
+    case 409: self = .busy
+    case 401, 403, 408, 429: self = .retry
+    case .some(400...499): self = .refused
+    default: self = .retry
+    }
+  }
+}
+
 /// The upload order of the pieces on the phone and the bound on what they may hold.
 public enum PieceQueue {
   /// The piece to send now, nil when none is due: nothing pending, or only last pieces of
