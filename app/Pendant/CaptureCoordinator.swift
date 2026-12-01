@@ -33,6 +33,7 @@ final class CaptureCoordinator {
   var config: Configuration {
     didSet {
       uplink.config = config
+      live.config = config
       if !config.transcripts, conversations.forgetTranscripts() { save() }
       if config.transcripts != oldValue.transcripts { onSubmissionsChanged?() }
       link.config = config
@@ -47,6 +48,13 @@ final class CaptureCoordinator {
   }
 
   let uplink: StreamUplink
+  /// Writes the audio of a conversation in pieces to segment files on the phone.
+  let live: LiveRecorder
+  /// How a conversation that starts now travels: in pieces when the server's last `Hello`
+  /// declares them. A conversation keeps its way to the end, also when it resumes.
+  var transportForNew: () -> Conversation.Transport = { .stream }
+  /// Whether pieces of a conversation still wait on the phone.
+  var piecesWaiting: (UUID) -> Bool = { _ in false }
   private let link: DeviceLink
   private let log: ProbeLog
   private let notifier: Notifier
@@ -101,6 +109,7 @@ final class CaptureCoordinator {
     away.prune(now: Date())
     self.away = away
     self.uplink = StreamUplink(config: config, log: log, notifier: notifier)
+    self.live = LiveRecorder(config: config, log: log)
     uplink.onDrained = { [weak self] in self?.markQueuedAsSent() }
     uplink.onSubmission = { [weak self] id, url, expiresAt in
       self?.submissionAnnounced(id, url: url, expiresAt: expiresAt)
@@ -293,7 +302,11 @@ final class CaptureCoordinator {
     guard controller.recording else { return }
     let before = assembler.droppedFrames
     if let frame = assembler.push(packet, maxPiece: maxPiece) {
-      uplink.enqueue(frame)
+      if inPieces {
+        live.append(frame)
+      } else {
+        uplink.enqueue(frame)
+      }
       measure(frame)
     }
     let now = Date()
@@ -320,8 +333,13 @@ final class CaptureCoordinator {
     link.setLed(config.ledLevel(recording: controller.recording))
   }
 
+  /// Whether the live conversation travels in pieces.
+  private var inPieces: Bool { conversations.live?.travelsInPieces == true }
+
+  /// The stream drained: its queued conversations are on the server. One in pieces is sent when
+  /// its last piece is confirmed.
   private func markQueuedAsSent() {
-    for c in conversations.conversations where c.status == .queued {
+    for c in conversations.conversations where c.status == .queued && !c.travelsInPieces {
       conversations.setStatus(.sent, of: c.id)
     }
     save()
@@ -337,18 +355,32 @@ final class CaptureCoordinator {
         meterDecoder = nil
         let now = Date()
         if !conversations.resume(at: now, grace: config.resumeGrace) {
-          conversations.begin(at: now)
+          conversations.begin(at: now, transport: transportForNew())
         }
         save()
-        uplink.start()
+        if let c = conversations.live, c.travelsInPieces {
+          log.record("capture", "in pieces")
+          live.begin(c.id)
+        } else {
+          uplink.start()
+        }
       case .closeStream(let graceful):
         log.record("capture", graceful ? "conversation end" : "conversation interrupted")
         level = LevelMeter.floor
-        let status: Conversation.Status =
-          graceful ? (uplink.spooled > 0 ? .queued : .sent) : .interrupted
-        conversations.end(at: Date(), status: status)
-        save()
-        uplink.stop(graceful: graceful)
+        if let c = conversations.live, c.travelsInPieces {
+          // The open segment closes into a piece first: the queue then holds all of it.
+          live.end()
+          let status: Conversation.Status =
+            graceful ? (piecesWaiting(c.id) ? .queued : .sent) : .interrupted
+          conversations.end(at: Date(), status: status)
+          save()
+        } else {
+          let status: Conversation.Status =
+            graceful ? (uplink.spooled > 0 ? .queued : .sent) : .interrupted
+          conversations.end(at: Date(), status: status)
+          save()
+          uplink.stop(graceful: graceful)
+        }
         onSubmissionsChanged?()
         onConversationClosed?()
       case .vibrate(let length):
@@ -364,7 +396,8 @@ final class CaptureCoordinator {
       case .bookmark:
         let now = Date()
         if conversations.bookmark(at: now) { save() }
-        uplink.mark(at: now)
+        // In pieces no WebSocket opens: the bookmarks stay on the phone (docs/PROTOCOL.md).
+        if !inPieces { uplink.mark(at: now) }
       }
     }
   }

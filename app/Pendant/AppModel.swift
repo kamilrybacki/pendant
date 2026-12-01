@@ -453,6 +453,12 @@ final class AppModel {
     notifier.onRecord = { [weak self] in self?.setPaused(false) }
     capture.onSubmissionsChanged = { [weak self] in self?.transcripts.poke() }
     capture.onConversationClosed = { [weak self] in self?.offline.startUploads() }
+    capture.piecesWaiting = { [weak self] id in self?.offline.hasPieces(of: id) ?? false }
+    capture.live.onClosed = { [weak self] header, frames in
+      self?.offline.keepLive(header, frames: frames) ?? false
+    }
+    // A segment left open by a dead launch is the only copy of its audio: into the queue first.
+    capture.live.recover()
     capture.uplink.onHello = { [weak self] info in self?.serverIntroduced(info) }
     link.onBattery = { [weak self] level in self?.battery(level) }
     link.onRingInfo = { [weak self] info in

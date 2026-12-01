@@ -14,6 +14,10 @@ import UIKit
 /// again, so every byte goes to a file as it arrives; a read cut short, even by the app being
 /// killed, is cut into pieces from that file, and a piece stays on the phone, as an Ogg file in
 /// a manifest, until the server confirms it.
+///
+/// The same manifest and queue carry the pieces of live conversations that travel in pieces
+/// (`LiveRecorder` closes them, `keepLive` keeps them). Each piece names its conversation, and
+/// `PieceQueue` (PendantKit, tested) decides which goes next and what it carries.
 @MainActor @Observable
 final class OfflineSync {
   /// What it is doing now.
@@ -628,6 +632,34 @@ final class OfflineSync {
     capture.confirmPiece(
       piece, submission: answer.submission, continued: answer.continued,
       delivered: piece.conversation.map { id in !hasPieces(of: id) } ?? true)
+  }
+
+  /// Keeps a closed segment of a live conversation as a piece in the queue, after the pieces
+  /// already there; true when it is kept, or not wanted (its conversation was removed), or
+  /// already kept by an earlier close of the same segment.
+  func keepLive(_ header: LiveSegment.Header, frames: [TimedFrame]) -> Bool {
+    if manifest.isRemoved(header.conversation) {
+      log.record("liveDeleted", "\(header.conversation.uuidString) #\(header.index), removed")
+      return true
+    }
+    if manifest.pieces.contains(where: { $0.id == header.piece }) { return true }
+    guard let p = LiveSegment.piece(header, frames: frames) else { return true }
+    let piece = Piece(
+      id: header.piece, key: LiveSegment.key(device: link.pendantID ?? "pendant", header: header),
+      seqFirst: p.seqFirst, seqLast: p.seqLast, startedAt: p.startedAt, endedAt: p.endedAt,
+      seconds: p.seconds, spans: p.spans.map { Piece.Span(at: $0.at, frames: $0.frames.count) },
+      conversation: header.conversation, origin: .live, state: .pending)
+    do {
+      try OggOpus.file(frames: p.frames).write(to: audioURL(piece.id), options: .atomic)
+    } catch {
+      log.record("offlineSaveFailed", "\(piece.key), \(error.localizedDescription)")
+      return false
+    }
+    manifest.pieces.append(piece)
+    save()
+    log.record("livePiece", "\(piece.key), \(String(format: "%.1f", piece.seconds)) s")
+    startUploads()
+    return true
   }
 
   /// Whether pieces of a conversation still wait on the phone, to send or to decide.

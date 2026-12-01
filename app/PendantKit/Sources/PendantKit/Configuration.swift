@@ -136,6 +136,12 @@ public struct Configuration: Codable, Equatable, Sendable {
   /// Days a held piece without speech stays on the phone, to send or delete, before it is
   /// deleted; 0 deletes it at once.
   public var offlineSpeechlessDays: Double
+  /// Seconds from its first frame after which the open segment of a live conversation in
+  /// pieces closes into a piece: about what the server receives at once.
+  public var livePieceSeconds: Double
+  /// Seconds of live audio kept in memory before it is written to the open segment: what an
+  /// app death can lose of a conversation in pieces.
+  public var liveFlushEvery: Double
   /// Receive the transcripts the server announces and keep them with the conversations on the
   /// phone. Off, the app reads nothing back and forgets the transcripts it has.
   public var transcripts: Bool
@@ -235,6 +241,8 @@ public struct Configuration: Codable, Equatable, Sendable {
     offlineSpeechConfidence = 0.5
     offlineSpeechless = .send
     offlineSpeechlessDays = 7
+    livePieceSeconds = 60
+    liveFlushEvery = 1
     transcripts = true
     transcriptCheckFirst = 60
     transcriptCheckMax = 900
@@ -338,6 +346,8 @@ public struct Configuration: Codable, Equatable, Sendable {
       SpeechlessAction(rawValue: value(.offlineSpeechless, d.offlineSpeechless.rawValue))
       ?? d.offlineSpeechless
     offlineSpeechlessDays = number(.offlineSpeechlessDays, d.offlineSpeechlessDays, 0...30)
+    livePieceSeconds = number(.livePieceSeconds, d.livePieceSeconds, 10...600)
+    liveFlushEvery = number(.liveFlushEvery, d.liveFlushEvery, 0.2...10)
     transcripts = value(.transcripts, d.transcripts)
     transcriptCheckFirst = number(.transcriptCheckFirst, d.transcriptCheckFirst, 10...3600)
     transcriptCheckMax = number(.transcriptCheckMax, d.transcriptCheckMax, 60...7200)
@@ -402,6 +412,8 @@ public struct Configuration: Codable, Equatable, Sendable {
     try c.encode(offlineSpeechConfidence, forKey: .offlineSpeechConfidence)
     try c.encode(offlineSpeechless.rawValue, forKey: .offlineSpeechless)
     try c.encode(offlineSpeechlessDays, forKey: .offlineSpeechlessDays)
+    try c.encode(livePieceSeconds, forKey: .livePieceSeconds)
+    try c.encode(liveFlushEvery, forKey: .liveFlushEvery)
     try c.encode(transcripts, forKey: .transcripts)
     try c.encode(transcriptCheckFirst, forKey: .transcriptCheckFirst)
     try c.encode(transcriptCheckMax, forKey: .transcriptCheckMax)
@@ -448,6 +460,7 @@ public struct Configuration: Codable, Equatable, Sendable {
     case offlineDropPaused, offlineReadWhileRecording, offlinePieceGap, offlinePieceMax,
       offlineReadChunk, offlineMinSpeech, offlineSpeechConfidence, offlineSpeechless,
       offlineSpeechlessDays
+    case livePieceSeconds, liveFlushEvery
     case probeTimeout, searchPatience, linkPatience, storageStopQuiet
   }
 }
