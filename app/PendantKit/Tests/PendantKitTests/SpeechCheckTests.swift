@@ -21,10 +21,16 @@ import Testing
 
   @Test func findsNoSpeechInSilenceOrClicks() throws {
     let silence = try #require(
-      SpeechCheck.seconds(pcm: Data(count: 10 * 16000 * 2), confidence: 0.5))
-    #expect(silence == 0)
+      SpeechCheck.reading(pcm: Data(count: 10 * 16000 * 2), confidence: 0.5))
+    #expect(silence.seconds == 0 && silence.windows == 19)
     let noise = try #require(
-      SpeechCheck.seconds(pcm: clicks(seconds: 30, every: 5), confidence: 0.5))
-    #expect(noise == 0)
+      SpeechCheck.reading(pcm: clicks(seconds: 30, every: 5), confidence: 0.5))
+    #expect(noise.seconds == 0 && noise.windows > 0)
+  }
+
+  @Test func cannotTellWhenTheFramesDoNotDecode() {
+    // Ten seconds of frames that give no audio: no windows is not the same as no speech.
+    #expect(
+      SpeechCheck.reading(frames: Array(repeating: Data(), count: 500), confidence: 0.5) == nil)
   }
 }

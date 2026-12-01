@@ -306,7 +306,8 @@ each. Before saving a piece the app runs it through the system's sound classifie
 (SoundAnalysis, on the phone) and deletes it under `offlineMinSpeech` seconds of speech (1 s
 at confidence 0.5). On 15 real pieces it found 1.5 to 104 s in those with speech, 0 to 1 s in
 noise, music and coughs; the threshold leans towards sending, since a deleted piece is gone
-from the pendant too. Only offline audio: a live conversation is opened and closed by the
+from the pendant too, and a piece the classifier could not judge (an error, or far fewer
+windows than the audio holds) is sent. Only offline audio: a live conversation is opened and closed by the
 user, and an empty one is better hidden by the server from its transcript, for live and
 offline alike. Rejected: an energy threshold (a rustle of 34 s has more sound than a short
 sentence) and leaving it all to the server (it would transcribe every click first).

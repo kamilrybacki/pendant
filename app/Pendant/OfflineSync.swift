@@ -298,7 +298,9 @@ final class OfflineSync {
   }
 
   /// The pieces of a part and their seconds of speech, and the first packet of the kept tail.
-  private typealias Judged = (pieces: [(piece: OfflinePiece, speech: Double?)], tail: UInt64?)
+  private typealias Judged = (
+    pieces: [(piece: OfflinePiece, speech: SpeechCheck.Reading?)], tail: UInt64?
+  )
 
   /// Cuts packets into pieces, checks them for speech off the main thread, then keeps on the
   /// phone what goes to the server, the tail held for the next read, and the new cursor.
@@ -329,7 +331,7 @@ final class OfflineSync {
       pieces.map { p in
         guard p.action != .discard, config.offlineMinSpeech > 0 else { return (p, nil) }
         return (
-          p, SpeechCheck.seconds(frames: p.frames, confidence: config.offlineSpeechConfidence)
+          p, SpeechCheck.reading(frames: p.frames, confidence: config.offlineSpeechConfidence)
         )
       }, tail
     )
@@ -373,7 +375,7 @@ final class OfflineSync {
 
   /// Keeps the pieces that go to the server or to the user as Ogg files in the manifest, and
   /// deletes those recorded in pause or without speech.
-  private func store(_ pieces: [(piece: OfflinePiece, speech: Double?)]) {
+  private func store(_ pieces: [(piece: OfflinePiece, speech: SpeechCheck.Reading?)]) {
     let config = capture.config
     let device = link.pendantID ?? "pendant"
     // The key of the piece just kept, for the one that goes on from it.
@@ -381,10 +383,20 @@ final class OfflineSync {
     for (p, speech) in pieces {
       let follows = p.followsPrevious ? previous : nil
       previous = nil
-      if let speech, speech < config.offlineMinSpeech {
+      if let speech, speech.seconds < config.offlineMinSpeech {
         manifest.speechlessSeconds += p.seconds
-        log.record("offlineDeleted", "\(p.seqFirst)-\(p.seqLast), \(speech) s of speech")
+        log.record(
+          "offlineDeleted",
+          "\(p.seqFirst)-\(p.seqLast), \(speech.seconds) s of speech in \(speech.windows) windows, "
+            + "highest \(String(format: "%.2f", speech.maxConfidence))")
         continue
+      }
+      if p.action != .discard, config.offlineMinSpeech > 0 {
+        log.record(
+          "offlineSpeech",
+          speech.map {
+            "\(p.seqFirst)-\(p.seqLast), \($0.seconds) s of speech in \($0.windows) windows"
+          } ?? "\(p.seqFirst)-\(p.seqLast), could not tell: kept")
       }
       switch p.action {
       case .discard:
