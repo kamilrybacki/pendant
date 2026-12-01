@@ -55,6 +55,11 @@ final class OfflineSync {
   var storedSeconds: Double { manifest.pieces.reduce(0) { $0 + $1.seconds } }
   /// Why the last upload failed, when it did.
   private(set) var problem: String?
+  /// Audio kept apart on the phone: files set aside as unreadable, and those of a manifest set
+  /// aside. Recovering them is manual for now.
+  private(set) var setAside: (files: Int, bytes: Int) = (0, 0)
+  /// Audio was set aside in this run: the home says so until the user has seen it.
+  var setAsideNews = false
   /// The last save of the manifest failed: what it would name stays where it was.
   private(set) var storageFailing = false
 
@@ -153,45 +158,42 @@ final class OfflineSync {
     link.onStorageReadEnd = { [weak self] complete in self?.readEnded(complete: complete) }
   }
 
-  /// Removes the audio files and kept tails the manifest proves are left over
-  /// (`OfflineManifest.leftovers`, PendantKit, tested). With a manifest that was not read whole
-  /// from disk nothing is touched, and the log says how many files are kept beside it.
-  private func sweep(readFromDisk: Bool) {
-    let files: [String]
+  /// The files of the folder of pieces, with when each was made; nil when it cannot be listed.
+  private func files() -> [Manifest.File]? {
     do {
-      files = try FileManager.default.contentsOfDirectory(atPath: Self.directory.path())
+      return try FileManager.default.contentsOfDirectory(
+        at: Self.directory, includingPropertiesForKeys: [.creationDateKey]
+      ).map { url in
+        Manifest.File(
+          name: url.lastPathComponent,
+          created: try? url.resourceValues(forKeys: [.creationDateKey]).creationDate)
+      }
     } catch {
       log.record("offlineSweepFailed", error.localizedDescription)
-      return
+      return nil
     }
-    guard readFromDisk else {
-      // Without a manifest read from disk every file may be the only copy of its audio. They
-      // go into a folder of their own, beside the manifest set aside: a manifest saved later
-      // does not name them, and a later sweep would take them for leftovers.
-      let kept = files.filter { $0.hasSuffix(".ogg") || $0.hasPrefix("carry-") }
-      guard !kept.isEmpty else { return }
-      let stamp = Date().formatted(
-        .iso8601.year().month().day().time(includingFractionalSeconds: false)
-      )
-      .replacingOccurrences(of: ":", with: "")
-      let folder = Self.directory.appending(path: "unclaimed-\(stamp)")
-      var moved = 0
-      do {
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        for name in kept {
-          try FileManager.default.moveItem(
-            at: Self.directory.appending(path: name), to: folder.appending(path: name))
-          moved += 1
-        }
-      } catch {
-        log.record("offlineSweepFailed", "keeping aside: \(error.localizedDescription)")
+  }
+
+  /// Removes the audio files and kept tails the manifest proves are left over
+  /// (`OfflineManifest.leftovers`, PendantKit, tested). Without a manifest read whole from disk
+  /// nothing is touched, and the new manifest records the moment: no sweep ever removes a file
+  /// made before it, whatever fails meanwhile.
+  private func sweep(readFromDisk: Bool) {
+    if !readFromDisk {
+      manifest.keepFilesBefore = Date()
+      // A failed save is written by the next one: until then the manifest on disk is still
+      // missing or set aside, and nothing is swept anyway.
+      save()
+      countSetAside()
+      if setAside.files > 0 {
+        setAsideNews = true
+        log.record(
+          "offlineSweepSkipped",
+          "no manifest read from disk: \(setAside.files) audio files kept apart")
       }
-      log.record(
-        "offlineSweepSkipped",
-        "no manifest read from disk: \(kept.count) audio files kept, \(moved) in "
-          + folder.lastPathComponent)
       return
     }
+    guard let files = files() else { return }
     for name in Manifest.leftovers(files, manifest: manifest) {
       if let error = Self.removeFile(Self.directory.appending(path: name)) {
         log.record("offlineSweepFailed", "\(name): \(error)")
@@ -199,6 +201,19 @@ final class OfflineSync {
         log.record("offlineSwept", name)
       }
     }
+    countSetAside()
+  }
+
+  /// Counts the audio kept apart on the phone, for the Offline audio page.
+  private func countSetAside() {
+    guard let files = files() else { return }
+    let names = Manifest.keptApart(files, manifest: manifest)
+    let bytes = names.reduce(0) { total, name in
+      let path = Self.directory.appending(path: name).path(percentEncoded: false)
+      let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int) ?? 0
+      return total + size
+    }
+    setAside = (names.count, bytes)
   }
 
   /// The submissions the manifest knows, by conversation: the log takes back one it lost when
@@ -390,8 +405,7 @@ final class OfflineSync {
     } catch CocoaError.fileReadNoSuchFile {
       raw = Data()
     } catch {
-      log.record("offlineReadFailed", "read file: \(error.localizedDescription)")
-      activity = .idle
+      readFileFailed("read file: \(error.localizedDescription)")
       return
     }
     var carried: Data?
@@ -399,8 +413,7 @@ final class OfflineSync {
       do {
         carried = try Data(contentsOf: Self.carryURL(carry))
       } catch {
-        log.record("offlineReadFailed", "kept tail: \(error.localizedDescription)")
-        activity = .idle
+        readFileFailed("kept tail: \(error.localizedDescription)")
         return
       }
     }
@@ -458,6 +471,35 @@ final class OfflineSync {
       guard !Task.isCancelled else { return }
       self?.releaseTail()
     }
+  }
+
+  /// The read file or the kept tail of the read in progress could not be read. It is tried
+  /// again at the next look; after `offlineReadRetries` tries both are set aside, kept on the
+  /// phone for a manual recovery, and the read is given up, so the reads of the pendant's
+  /// memory go on instead of stopping for good. The user is told.
+  private func readFileFailed(_ reason: String) {
+    activity = .idle
+    var giveUp = false
+    commit { giveUp = $0.readFailed(limit: capture.config.offlineReadRetries) }
+    log.record("offlineReadFailed", "\(reason), try \(manifest.readFailures)")
+    guard giveUp else { return }
+    var moved: [String] = []
+    for url in [Self.readURL] + (manifest.carry.map { [Self.carryURL($0)] } ?? []) {
+      guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else {
+        continue
+      }
+      // A file that cannot be moved stays where the next read would overwrite it: the read is
+      // not given up then.
+      guard let aside = SavedFile.setAside(url) else {
+        log.record("offlineReadFailed", "cannot set aside \(url.lastPathComponent)")
+        return
+      }
+      moved.append(aside.lastPathComponent)
+    }
+    guard commit({ $0.giveUpRead() }) else { return }
+    log.record("offlineReadSetAside", "given up, kept as \(moved.joined(separator: ", "))")
+    countSetAside()
+    setAsideNews = true
   }
 
   /// The tail kept for a next read that will not come: it is cut into pieces on its own.
@@ -593,6 +635,7 @@ final class OfflineSync {
       }
       manifest.cursor = cursor
       manifest.readingFrom = nil
+      manifest.readFailures = 0
       kept = save()
     } catch {
       log.record("offlineSaveFailed", "piece: \(error.localizedDescription)")

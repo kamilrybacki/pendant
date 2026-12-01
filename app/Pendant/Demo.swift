@@ -20,6 +20,7 @@ enum DemoScene: String, CaseIterable {
   case homeOffline = "home.offline"
   case homeOfflineAsk = "home.offline.ask"
   case homeOfflineSend = "home.offline.send"
+  case homeOfflineRefused = "home.offline.refused"
   case homeDenied = "home.denied"
   case homeToken = "home.token"
   case homeFull = "home.full"
@@ -204,6 +205,11 @@ enum DemoScene: String, CaseIterable {
       s.inPendant = 12 * 60
     case .homeOfflineAsk:
       s.asking = [piece(7, 40, minutes: 6, asking: true)]
+    case .homeOfflineRefused:
+      var refused = piece(15, 30, minutes: 1)
+      refused.state = .rejected
+      refused.lastError = "The Ogg is not Opus."
+      s.rejected = [refused]
     case .homeOfflineSend:
       s.activity = .sending(done: 14 * 60, total: 52 * 60)
       s.toSend = [piece(15, 30, minutes: 20), piece(15, 50, minutes: 18)]
@@ -213,6 +219,8 @@ enum DemoScene: String, CaseIterable {
       s.toSend = [piece(15, 30, minutes: 5), piece(15, 41, minutes: 3)]
       s.asking = [piece(7, 40, minutes: 6, asking: true)]
       s.deletedSeconds = 4 * 60
+      s.setAsideFiles = 2
+      s.setAsideBytes = 2_400_000
     default:
       break
     }
@@ -226,6 +234,7 @@ enum DemoScene: String, CaseIterable {
       serverHost: "server.example.com", serverState: .online, level: -16.7, firmware: "3.0.21")
     switch self {
     case .homePause, .homeBusy, .homeOffline, .homeOfflineAsk, .homeOfflineSend,
+      .homeOfflineRefused,
       .pageControlsPause:
       s.mode = .paused
       s.since = n.addingTimeInterval(-130)

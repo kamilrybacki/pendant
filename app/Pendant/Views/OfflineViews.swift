@@ -24,6 +24,12 @@ struct OfflineStatus: Equatable {
   var speechlessSeconds: Double = 0
   /// Seconds dropped because too much audio waited on the phone, in total.
   var droppedSeconds: Double = 0
+  /// Audio kept apart on the phone, as files and bytes: set aside as unreadable, or left by a
+  /// manifest set aside. Recovering it is manual for now.
+  var setAsideFiles = 0
+  var setAsideBytes = 0
+  /// Audio was set aside in this run and the home has not been dismissed yet.
+  var setAsideNews = false
   /// Pieces without speech kept on the phone, and for how many days.
   var speechless: [OfflineSync.Piece] = []
   var speechlessDays: Double = 7
@@ -41,7 +47,8 @@ struct OfflineCard: View {
 
   /// Whether there is something to say.
   static func shows(_ s: OfflineStatus) -> Bool {
-    s.activity != .idle || !s.asking.isEmpty || (!s.toSend.isEmpty && s.problem != nil)
+    s.activity != .idle || !s.asking.isEmpty || !s.rejected.isEmpty || s.setAsideNews
+      || (!s.toSend.isEmpty && s.problem != nil)
   }
 
   var body: some View {
@@ -72,6 +79,31 @@ struct OfflineCard: View {
           }
           .padding(.top, 8)
         }
+      } else if let refused = status.rejected.first {
+        // A refused piece holds the rest of a conversation it would open: the user sees it
+        // here, not only on the Offline audio page.
+        NoticeCard(
+          kind: .problem,
+          title:
+            "The server refused \(DurationFormat.words(status.rejected.reduce(0) { $0 + $1.seconds })) of audio",
+          text:
+            "\(refused.lastError ?? String(localized: "No reason given.")) It stays on the phone: send it again or delete it in Offline audio."
+        ) {
+          CapsuleButton(title: "Open Offline audio") {
+            model.tab = .settings
+            model.settingsPath = [.offline]
+          }
+          .padding(.top, 8)
+        }
+      } else if status.setAsideNews {
+        NoticeCard(
+          kind: .problem, title: "Audio kept apart on the phone",
+          text:
+            "\(Self.megabytes(status.setAsideBytes)) the app couldn’t read is kept on the phone, apart from the rest. Nothing was deleted; getting it back is manual for now."
+        ) {
+          CapsuleButton(title: "Got it") { model.dismissSetAside() }
+            .padding(.top, 8)
+        }
       } else if !status.toSend.isEmpty, let problem = status.problem {
         NoticeCard(
           kind: .problem, title: "The pendant’s memory waits on the phone",
@@ -83,6 +115,15 @@ struct OfflineCard: View {
         }
       }
     }
+  }
+
+  /// Bytes as the screens show them.
+  static func megabytes(_ bytes: Int) -> String {
+    Measurement(value: Double(bytes) / 1_000_000, unit: UnitInformationStorage.megabytes)
+      .formatted(
+        .measurement(
+          width: .abbreviated, usage: .asProvided,
+          numberFormatStyle: .number.precision(.fractionLength(1))))
   }
 
   private func minutes(_ packets: UInt64) -> String {
@@ -252,6 +293,11 @@ struct OfflinePage: View {
             "Deleted, no speech",
             value: s.speechlessSeconds > 0
               ? .verbatim(DurationFormat.words(s.speechlessSeconds)) : "nothing")
+          if s.setAsideFiles > 0 {
+            Row(
+              "Kept apart",
+              value: .verbatim(OfflineCard.megabytes(s.setAsideBytes)), warn: true)
+          }
           if s.droppedSeconds > 0 {
             Row(
               "Lost, too much waiting", value: .verbatim(DurationFormat.words(s.droppedSeconds)),

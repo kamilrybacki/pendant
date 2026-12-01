@@ -589,6 +589,9 @@ final class AppModel {
     s.deletedSeconds = offline.deletedSeconds
     s.speechlessSeconds = offline.speechlessSeconds
     s.droppedSeconds = offline.droppedSeconds + capture.live.droppedSeconds
+    s.setAsideFiles = offline.setAside.files
+    s.setAsideBytes = offline.setAside.bytes
+    s.setAsideNews = offline.setAsideNews
     return s
   }
 
@@ -601,6 +604,11 @@ final class AppModel {
   func decideOffline(_ ids: [UUID], send: Bool) {
     guard demo == nil else { return }
     for id in ids { offline.decide(id, send: send) }
+  }
+
+  /// The user saw that audio was kept apart on the phone.
+  func dismissSetAside() {
+    if demo == nil { offline.setAsideNews = false }
   }
 
   /// Deletes a piece the server refused.

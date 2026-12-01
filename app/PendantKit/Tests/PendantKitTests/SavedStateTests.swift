@@ -91,17 +91,49 @@ private let manifestOfNovember30 = """
   }
 
   @Test func sweepsOnlyWhatAManifestReadFromDiskProvesLeftOver() throws {
-    let m = try JSONDecoder().decode(OfflineManifest.self, from: Data(manifestOfDecember1.utf8))
-    let named = "11111111-2222-3333-4444-555555555555.ogg"
+    var m = try JSONDecoder().decode(OfflineManifest.self, from: Data(manifestOfDecember1.utf8))
+    let t = Date(timeIntervalSince1970: 1_796_148_670)
+    func file(_ name: String, _ created: Date? = t) -> OfflineManifest.File {
+      OfflineManifest.File(name: name, created: created)
+    }
+    let named = file("11111111-2222-3333-4444-555555555555.ogg")
+    let orphan = file("AAAAAAAA-0000-0000-0000-000000000000.ogg")
     let files = [
-      named, "AAAAAAAA-0000-0000-0000-000000000000.ogg", "carry-ABC.bin", "carry-OLD.bin",
-      "read.bin", "manifest.json", "manifest.unreadable-20261201-181110.json",
+      named, orphan, file("carry-ABC.bin"), file("carry-OLD.bin"), file("read.bin"),
+      file("manifest.json"), file("manifest.unreadable-20261201-181110.json"),
+      file("read.unreadable-20261201-181110.bin"), file("carry-X.unreadable-20261201-181110.bin"),
+      file("BBBBBBBB-0000-0000-0000-000000000000.ogg", nil),
     ]
-    #expect(
-      OfflineManifest.leftovers(files, manifest: m)
-        == ["AAAAAAAA-0000-0000-0000-000000000000.ogg", "carry-OLD.bin"])
+    #expect(OfflineManifest.leftovers(files, manifest: m) == [orphan.name, "carry-OLD.bin"])
     // No manifest read from disk: every file may be the only copy of its audio.
     #expect(OfflineManifest.leftovers(files, manifest: nil).isEmpty)
+    // A manifest set aside earlier: what was on disk then is never swept, whatever happened.
+    m.keepFilesBefore = t.addingTimeInterval(1)
+    #expect(OfflineManifest.leftovers(files, manifest: m).isEmpty)
+    #expect(
+      Set(OfflineManifest.keptApart(files, manifest: m))
+        == Set([
+          orphan.name, "carry-OLD.bin", "read.unreadable-20261201-181110.bin",
+          "carry-X.unreadable-20261201-181110.bin", "BBBBBBBB-0000-0000-0000-000000000000.ogg",
+        ]))
+    // Made after it: swept as usual.
+    let later = file("CCCCCCCC-0000-0000-0000-000000000000.ogg", t.addingTimeInterval(60))
+    #expect(OfflineManifest.leftovers(files + [later], manifest: m) == [later.name])
+  }
+
+  @Test func givesUpAReadItCannotReadAfterItsTries() throws {
+    var m = try JSONDecoder().decode(OfflineManifest.self, from: Data(manifestOfDecember1.utf8))
+    #expect(m.readFailures == 0 && m.readingFrom == 2600)
+    let first = m.readFailed(limit: 3)
+    let second = m.readFailed(limit: 3)
+    #expect(!first && !second)
+    // The count survives a launch.
+    m = try JSONDecoder().decode(OfflineManifest.self, from: JSONEncoder().encode(m))
+    let third = m.readFailed(limit: 3)
+    #expect(third)
+    m.giveUpRead()
+    #expect(m.readingFrom == nil && m.carry == nil && m.readFailures == 0)
+    #expect(m.cursor == 2600 && m.pieces.count == 2)
   }
 
   @Test func asksAboutAPieceInAStateItDoesNotKnow() throws {

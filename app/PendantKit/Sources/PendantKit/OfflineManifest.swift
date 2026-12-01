@@ -221,6 +221,12 @@ public struct OfflineManifest: Codable, Equatable, Sendable {
   /// The last piece of the previous read, kept to go on in the next one.
   public var carry: Carry?
   public var lastSync: Date?
+  /// Failed tries at reading the read file or the kept tail of the read in progress, across
+  /// launches.
+  public var readFailures = 0
+  /// When a manifest was last set aside, or found missing, and this one started: the files made
+  /// before may be the only copies of audio the old one named, and no sweep ever removes them.
+  public var keepFilesBefore: Date?
   public var lastDeleted: Date?
   /// Offline audio recorded in pause and deleted, in total.
   public var deletedSeconds: Double = 0
@@ -248,6 +254,8 @@ public struct OfflineManifest: Codable, Equatable, Sendable {
     readingFrom = try c.decodeIfPresent(UInt64.self, forKey: .readingFrom)
     carry = try c.decodeIfPresent(Carry.self, forKey: .carry)
     lastSync = try c.decodeIfPresent(Date.self, forKey: .lastSync)
+    readFailures = try c.decodeIfPresent(Int.self, forKey: .readFailures) ?? 0
+    keepFilesBefore = try c.decodeIfPresent(Date.self, forKey: .keepFilesBefore)
     lastDeleted = try c.decodeIfPresent(Date.self, forKey: .lastDeleted)
     deletedSeconds = try c.decodeIfPresent(Double.self, forKey: .deletedSeconds) ?? 0
     speechlessSeconds = try c.decodeIfPresent(Double.self, forKey: .speechlessSeconds) ?? 0
@@ -273,19 +281,57 @@ public struct OfflineManifest: Codable, Equatable, Sendable {
     }
   }
 
+  /// A file in the folder of pieces: its name, and when it was made, when the phone says.
+  public struct File: Equatable, Sendable {
+    public let name: String
+    public let created: Date?
+
+    public init(name: String, created: Date?) {
+      self.name = name
+      self.created = created
+    }
+
+    /// Whether it holds audio: a piece's Ogg, a read file or a kept tail, as written or set
+    /// aside.
+    var isAudio: Bool { name.hasSuffix(".ogg") || name.hasSuffix(".bin") }
+
+    /// Whether it was set aside as unreadable, by its name.
+    var isSetAside: Bool { name.contains(".unreadable-") }
+  }
+
   /// The files of a folder of pieces that `manifest` proves are left over: audio and kept tails
   /// it does not name, written by a launch that died before the manifest naming them was saved,
   /// or left after a confirmed piece's manifest was saved. Only a manifest read whole from disk
   /// proves anything: without one (`nil`: none on disk, or one set aside as unreadable), every
-  /// file may be the only copy of its audio, and none is removable.
-  public static func leftovers(_ files: [String], manifest: OfflineManifest?) -> [String] {
+  /// file may be the only copy of its audio, and none is removable. Never removable either: a
+  /// file set aside, one whose date the phone does not give, and one made before the manifest
+  /// was last set aside (`keepFilesBefore`), which that manifest may have named.
+  public static func leftovers(_ files: [File], manifest: OfflineManifest?) -> [String] {
     guard let manifest else { return [] }
     let named = Set(manifest.pieces.map { "\($0.id.uuidString).ogg" })
       .union(manifest.carry.map { [$0.file] } ?? [])
-    return files.filter { name in
-      !named.contains(name)
-        && (name.hasSuffix(".ogg") || (name.hasPrefix("carry-") && name.hasSuffix(".bin")))
-    }
+    return files.filter { file in
+      guard !named.contains(file.name), !file.isSetAside, let created = file.created,
+        created >= manifest.keepFilesBefore ?? .distantPast
+      else { return false }
+      return file.name.hasSuffix(".ogg")
+        || (file.name.hasPrefix("carry-") && file.name.hasSuffix(".bin"))
+    }.map(\.name)
+  }
+
+  /// The audio files kept apart on the phone, for the user: those set aside as unreadable, and
+  /// those no manifest names that were there when a manifest was set aside.
+  public static func keptApart(_ files: [File], manifest: OfflineManifest) -> [String] {
+    let named = Set(manifest.pieces.map { "\($0.id.uuidString).ogg" })
+      .union(manifest.carry.map { [$0.file] } ?? [])
+    return files.filter { file in
+      guard file.isAudio, !named.contains(file.name), file.name != "read.bin" else {
+        return false
+      }
+      if file.isSetAside { return true }
+      guard let before = manifest.keepFilesBefore else { return false }
+      return (file.created ?? .distantPast) < before
+    }.map(\.name)
   }
 
   /// The first piece of a conversation that was sent and got no answer the app acted on: the
@@ -293,6 +339,22 @@ public struct OfflineManifest: Codable, Equatable, Sendable {
   /// answer as then).
   public func attempted(_ conversation: UUID) -> Piece? {
     pieces.first { $0.conversation == conversation && $0.sent != nil }
+  }
+
+  /// A try at cutting the read in progress into pieces could not read its file or its kept
+  /// tail. Returns whether the tries reached `limit`: the files are then set aside and the read
+  /// given up, so the reads of the pendant's memory go on.
+  public mutating func readFailed(limit: Int) -> Bool {
+    readFailures += 1
+    return readFailures >= limit
+  }
+
+  /// The read in progress is given up, its files set aside: reading starts again from the
+  /// pendant's pointer, and the kept tail, set aside with it, is no longer waited for.
+  public mutating func giveUpRead() {
+    readingFrom = nil
+    carry = nil
+    readFailures = 0
   }
 
   /// Whether a conversation was deleted everywhere: its pieces are refused.

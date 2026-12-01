@@ -4,6 +4,16 @@
     "%@" : {
       "shouldTranslate" : false
     },
+    "%@ It stays on the phone: send it again or delete it in Offline audio." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ Resta sul telefono: mandalo di nuovo o eliminalo in Audio offline."
+          }
+        }
+      }
+    },
     "%@ from the start" : {
       "localizations" : {
         "it" : {
@@ -92,6 +102,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ registrati quando l’app non c’era"
+          }
+        }
+      }
+    },
+    "%@ the app couldn’t read is kept on the phone, apart from the rest. Nothing was deleted; getting it back is manual for now." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ che l’app non è riuscita a leggere restano sul telefono, a parte. Non si è cancellato niente; per ora si recuperano a mano."
           }
         }
       }
@@ -532,6 +552,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "L’audio della memoria separato da un silenzio più lungo diventa una nuova conversazione sul server."
+          }
+        }
+      }
+    },
+    "Audio kept apart on the phone" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Audio tenuto a parte sul telefono"
           }
         }
       }
@@ -1862,6 +1892,16 @@
         }
       }
     },
+    "Kept apart" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tenuto a parte"
+          }
+        }
+      }
+    },
     "LED" : {
       "localizations" : {
         "it" : {
@@ -2282,6 +2322,16 @@
         }
       }
     },
+    "No reason given." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nessun motivo indicato."
+          }
+        }
+      }
+    },
     "No server" : {
       "localizations" : {
         "it" : {
@@ -2628,6 +2678,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Solo la notifica sul telefono"
+          }
+        }
+      }
+    },
+    "Open Offline audio" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apri Audio offline"
           }
         }
       }
@@ -4660,6 +4720,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Il server non ha riconosciuto parlato."
+          }
+        }
+      }
+    },
+    "The server refused %@ of audio" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il server ha rifiutato %@ di audio"
           }
         }
       }
