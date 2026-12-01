@@ -547,7 +547,8 @@ final class AppModel {
       let total = Double(st.usedBytes) + Double(st.freeBytes)
       if total > 0 { s.memoryUsed = Double(st.usedBytes) / total }
     }
-    s.toSend = offline.pieces.filter { $0.state == .pending }
+    // The memory's own: the pieces of live conversations show as audio queued, not here.
+    s.toSend = offline.pieces.filter { $0.state == .pending && $0.origin == .offline }
     s.asking = offline.pieces.filter { $0.state == .asking }
     s.rejected = offline.pieces.filter { $0.state == .rejected }
     s.speechless = offline.pieces.filter { $0.state == .speechless }
@@ -556,6 +557,7 @@ final class AppModel {
     s.lastSync = offline.lastSync
     s.deletedSeconds = offline.deletedSeconds
     s.speechlessSeconds = offline.speechlessSeconds
+    s.droppedSeconds = offline.droppedSeconds
     return s
   }
 

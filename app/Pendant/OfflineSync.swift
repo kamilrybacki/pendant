@@ -25,8 +25,9 @@ final class OfflineSync {
     case idle
     /// Downloading: packets read of those to read.
     case reading(done: UInt64, total: UInt64)
-    /// Uploading: the piece being sent, from 1.
-    case sending(index: Int, count: Int)
+    /// Uploading the pendant's memory: seconds of its audio sent in this run, of those to send.
+    /// The pieces of live conversations go up quietly, beside it.
+    case sending(done: Double, total: Double)
   }
 
   /// A piece waiting on the phone.
@@ -524,15 +525,17 @@ final class OfflineSync {
   /// Sends the pieces one at a time, in the order the queue decides, until none is due or one
   /// fails: pieces kept meanwhile join the run.
   private func uploadAll() async {
-    var sent = 0
+    // Audio time of the memory sent in this run, as the download shows it.
+    var sentMemory: Double = 0
     while !Task.isCancelled, serverTakesOffline, let next = nextUpload(),
       let piece = manifest.pieces.first(where: { $0.id == next.piece })
     {
-      let waiting = manifest.pieces.filter { $0.state == .pending }.count
-      activity = .sending(index: sent + 1, count: sent + waiting)
+      let waiting = manifest.pieces.filter { $0.state == .pending && $0.origin == .offline }
+        .reduce(0) { $0 + $1.seconds }
+      if waiting > 0 { activity = .sending(done: sentMemory, total: sentMemory + waiting) }
       uploading = piece.conversation
       guard await upload(piece, next) else { break }
-      sent += 1
+      if piece.origin == .offline { sentMemory += piece.seconds }
     }
     if case .sending = activity { activity = .idle }
   }

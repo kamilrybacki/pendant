@@ -22,6 +22,8 @@ struct OfflineStatus: Equatable {
   var deletedSeconds: Double = 0
   /// Seconds deleted because they had no speech, in total.
   var speechlessSeconds: Double = 0
+  /// Seconds dropped because too much audio waited on the phone, in total.
+  var droppedSeconds: Double = 0
   /// Pieces without speech kept on the phone, and for how many days.
   var speechless: [OfflineSync.Piece] = []
   var speechlessDays: Double = 7
@@ -48,10 +50,10 @@ struct OfflineCard: View {
       NoticeCard(
         kind: .busy, title: "Downloading the pendant’s memory",
         text: "\(minutes(done)) of \(minutes(total))")
-    case .sending(let index, let count):
+    case .sending(let done, let total):
       NoticeCard(
         kind: .busy, title: "Sending the pendant’s memory to the server",
-        text: "Piece \(index) of \(count)")
+        text: "\(minutes(seconds: done)) of \(minutes(seconds: total))")
     case .idle:
       if !status.asking.isEmpty {
         NoticeCard(
@@ -84,7 +86,12 @@ struct OfflineCard: View {
   }
 
   private func minutes(_ packets: UInt64) -> String {
-    DurationFormat.words((Double(packets) * StoredPackets.packetSeconds / 60).rounded(.up) * 60)
+    minutes(seconds: Double(packets) * StoredPackets.packetSeconds)
+  }
+
+  /// Audio time in whole minutes, rounded up: the download and the upload count the same way.
+  private func minutes(seconds: Double) -> String {
+    DurationFormat.words((seconds / 60).rounded(.up) * 60)
   }
 }
 
@@ -114,6 +121,16 @@ struct OfflinePage: View {
               : "The app asks you what to do with it, as for audio recorded when it wasn’t there."
           ) {
             ToggleRow(label: "Delete it", isOn: $model.config.offlineDropPaused)
+          }
+          CellGroup(
+            header: "Conversations",
+            footer:
+              "Audio from the memory with a longer silence in between becomes a new conversation on the server."
+          ) {
+            PickerRow(
+              label: "New after a silence of", title: "New conversation after a silence of",
+              choices: including(Choices.pieceGap, c.offlinePieceGap, label: DurationFormat.words),
+              selection: $model.config.offlinePieceGap)
           }
           CellGroup(
             header: "Downloading",
@@ -234,6 +251,11 @@ struct OfflinePage: View {
             "Deleted, no speech",
             value: s.speechlessSeconds > 0
               ? .verbatim(DurationFormat.words(s.speechlessSeconds)) : "nothing")
+          if s.droppedSeconds > 0 {
+            Row(
+              "Lost, too much waiting", value: .verbatim(DurationFormat.words(s.droppedSeconds)),
+              warn: true)
+          }
         }
       }
       .padding(.top, 8)
@@ -246,7 +268,8 @@ struct OfflinePage: View {
     switch s.activity {
     case .reading(let done, let total):
       "Downloading, \(Int((Double(done) / Double(max(1, total)) * 100).rounded()))%"
-    case .sending(let index, let count): "Sending, \(index) of \(count)"
+    case .sending(let done, let total):
+      "Sending, \(DurationFormat.words((done / 60).rounded(.up) * 60)) of \(DurationFormat.words((total / 60).rounded(.up) * 60))"
     case .idle: "Download now"
     }
   }

@@ -270,6 +270,11 @@ enum Choices {
     Choice(value: $0, label: .verbatim(DurationFormat.words($0)))
   }
 
+  /// Silences after which the memory's audio starts a new conversation.
+  static let pieceGap: [Choice<Double>] = [120, 300, 600, 900, 1800].map {
+    Choice(value: $0, label: .verbatim(DurationFormat.words($0)))
+  }
+
   /// Hours of audio the pieces on the phone may hold: Opus is about 14 MB an hour.
   static let pendingHours: [Choice<Double>] = [24, 72, 168, 336].map {
     Choice(

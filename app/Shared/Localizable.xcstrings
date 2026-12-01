@@ -526,6 +526,16 @@
         }
       }
     },
+    "Audio from the memory with a longer silence in between becomes a new conversation on the server." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’audio della memoria separato da un silenzio più lungo diventa una nuova conversazione sul server."
+          }
+        }
+      }
+    },
     "Audio waiting on the phone" : {
       "localizations" : {
         "it" : {
@@ -1992,6 +2002,16 @@
         }
       }
     },
+    "Lost, too much waiting" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Perso, troppo in attesa"
+          }
+        }
+      }
+    },
     "Low battery" : {
       "localizations" : {
         "it" : {
@@ -2148,6 +2168,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Mai"
+          }
+        }
+      }
+    },
+    "New after a silence of" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nuova dopo un silenzio di"
+          }
+        }
+      }
+    },
+    "New conversation after a silence of" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nuova conversazione dopo un silenzio di"
           }
         }
       }
@@ -2942,16 +2982,6 @@
         }
       }
     },
-    "Piece %lld of %lld" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pezzo %lld di %lld"
-          }
-        }
-      }
-    },
     "Ping during silence" : {
       "localizations" : {
         "it" : {
@@ -3418,12 +3448,18 @@
         }
       }
     },
-    "Sending, %lld of %lld" : {
+    "Sending, %@ of %@" : {
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Sending, %1$@ of %2$@"
+          }
+        },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Invio, %lld di %lld"
+            "value" : "Invio, %1$@ di %2$@"
           }
         }
       }

@@ -19,6 +19,7 @@ enum DemoScene: String, CaseIterable {
   case homeBusy = "home.busy"
   case homeOffline = "home.offline"
   case homeOfflineAsk = "home.offline.ask"
+  case homeOfflineSend = "home.offline.send"
   case homeDenied = "home.denied"
   case homeToken = "home.token"
   case homeFull = "home.full"
@@ -202,6 +203,9 @@ enum DemoScene: String, CaseIterable {
       s.inPendant = 12 * 60
     case .homeOfflineAsk:
       s.asking = [piece(7, 40, minutes: 6, asking: true)]
+    case .homeOfflineSend:
+      s.activity = .sending(done: 14 * 60, total: 52 * 60)
+      s.toSend = [piece(15, 30, minutes: 20), piece(15, 50, minutes: 18)]
     case .pageOffline:
       s.inPendant = 12 * 60
       s.memoryUsed = 0.03
@@ -220,7 +224,8 @@ enum DemoScene: String, CaseIterable {
       mode: .recording, since: n.addingTimeInterval(-728), battery: 84,
       serverHost: "server.example.com", serverState: .online, level: -16.7, firmware: "3.0.21")
     switch self {
-    case .homePause, .homeBusy, .homeOffline, .homeOfflineAsk, .pageControlsPause:
+    case .homePause, .homeBusy, .homeOffline, .homeOfflineAsk, .homeOfflineSend,
+      .pageControlsPause:
       s.mode = .paused
       s.since = n.addingTimeInterval(-130)
     case .homeOff, .pageControlsOff:
