@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import PendantKit
+import UIKit
 
 /// Brings the audio the pendant recorded in its memory to the server (docs/PROTOCOL.md,
 /// `offline`; ARCHITECTURE, "Audio custody"; DECISIONS, "Offline audio from the pendant's
@@ -282,11 +283,25 @@ final class OfflineSync {
     let config = capture.config
     let away = capture.away
     let serverMax = server().offlineMaxSeconds
+    // Whether the app was in the background while the classifier ran, for the log: on the
+    // iPhone it could not tell for every piece of 1 December, and the background is a suspect.
+    let stateBefore = Self.appState
     Task { [weak self] in
       let judged = await Task.detached(priority: .utility) {
         parts.map { Self.judge($0, away, config, serverMax) }
       }.value
-      self?.keep(judged, parts: parts, cursor: cursor, advance: advance)
+      self?.keep(
+        judged, parts: parts, cursor: cursor, advance: advance,
+        app: "app \(stateBefore) to \(Self.appState)")
+    }
+  }
+
+  private static var appState: String {
+    switch UIApplication.shared.applicationState {
+    case .active: "active"
+    case .inactive: "inactive"
+    case .background: "background"
+    @unknown default: "unknown"
     }
   }
 
@@ -309,8 +324,10 @@ final class OfflineSync {
     )
   }
 
-  private func keep(_ judged: [Judged], parts: [Part], cursor: UInt64, advance: Bool) {
-    for result in judged { store(result.pieces) }
+  private func keep(
+    _ judged: [Judged], parts: [Part], cursor: UInt64, advance: Bool, app: String
+  ) {
+    for result in judged { store(result.pieces, app: app) }
     let oldCarry = manifest.carry
     manifest.carry = nil
     for (result, part) in zip(judged, parts) {
@@ -328,7 +345,7 @@ final class OfflineSync {
           Self.judge(
             Part(data: tailData, first: tail, holdTail: false), capture.away, capture.config,
             server().offlineMaxSeconds
-          ).pieces)
+          ).pieces, app: "app \(Self.appState)")
       }
     }
     manifest.cursor = cursor
@@ -347,8 +364,12 @@ final class OfflineSync {
   }
 
   /// Keeps the pieces that go to the server or to the user as Ogg files in the manifest, and
-  /// deletes those recorded in pause or without speech.
-  private func store(_ pieces: [(piece: OfflinePiece, speech: SpeechCheck.Reading?)]) {
+  /// deletes those recorded in pause. One without speech is sent unless the configuration
+  /// holds it, and never held when it fills a live conversation (DECISIONS 2026-12-01,
+  /// "Speech check on offline audio").
+  private func store(
+    _ pieces: [(piece: OfflinePiece, speech: SpeechCheck.Reading?)], app: String
+  ) {
     let config = capture.config
     let device = link.pendantID ?? "pendant"
     // The key of the piece just kept, for the one that goes on from it.
@@ -356,16 +377,20 @@ final class OfflineSync {
     for (p, speech) in pieces {
       let follows = p.followsPrevious ? previous : nil
       previous = nil
-      let silent = speech.map { $0.seconds < config.offlineMinSpeech } ?? false
-      if p.action != .discard, config.offlineMinSpeech > 0 {
-        let heard =
-          speech.map {
-            "\($0.seconds) s of speech in \($0.windows) windows, highest "
-              + String(format: "%.2f", $0.maxConfidence)
-          } ?? "could not tell"
-        log.record("offlineSpeech", "\(p.seqFirst)-\(p.seqLast), \(heard)")
+      let continuesID: String? = if case .send(let c, _) = p.action { c } else { nil }
+      // A piece recorded while a live conversation was cut, or going on from one being sent,
+      // is part of a real conversation: the filter is for junk ones, not for its seconds.
+      let fills = continuesID != nil || follows != nil
+      let silent = speech.map { $0.judged && $0.seconds < config.offlineMinSpeech } ?? false
+      let hold = silent && config.offlineSpeechless == .hold && !fills
+      if let speech {
+        let outcome =
+          !silent
+          ? "" : hold ? ", held" : fills ? ", sent: it fills a conversation" : ", sent anyway"
+        log.record(
+          "offlineSpeech", "\(p.seqFirst)-\(p.seqLast), \(speech.summary), \(app)\(outcome)")
       }
-      if silent, config.offlineSpeechlessDays == 0 {
+      if hold, config.offlineSpeechlessDays == 0 {
         manifest.speechlessSeconds += p.seconds
         log.record("offlineDeleted", "\(p.seqFirst)-\(p.seqLast), no speech")
         continue
@@ -376,7 +401,6 @@ final class OfflineSync {
         manifest.lastDeleted = Date()
         log.record("offlineDeleted", "\(p.seqFirst)-\(p.seqLast), recorded in pause")
       case .send, .ask:
-        let continuesID: String? = if case .send(let c, _) = p.action { c } else { nil }
         let piece = Piece(
           id: UUID(),
           key: "\(device):\(Int(p.startedAt.timeIntervalSince1970)):\(p.seqFirst)-\(p.seqLast)",
@@ -384,8 +408,8 @@ final class OfflineSync {
           seconds: p.seconds,
           spans: p.spans.map { Piece.Span(at: $0.at, frames: $0.frames.count) },
           continues: continuesID, after: follows,
-          state: silent ? .speechless : p.action == .ask ? .asking : .pending, attempts: 0,
-          keptAt: silent ? Date() : nil)
+          state: hold ? .speechless : p.action == .ask ? .asking : .pending, attempts: 0,
+          keptAt: hold ? Date() : nil)
         do {
           try OggOpus.file(frames: p.frames).write(to: audioURL(piece.id), options: .atomic)
           manifest.pieces.append(piece)

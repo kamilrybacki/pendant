@@ -215,6 +215,21 @@ private func at(_ hour: Int, _ minute: Int, day: Int = 26) -> Date {
   }
 }
 
+@Suite struct OfflineSettingsTests {
+  @Test func sendsPiecesWithoutSpeechUntilTheCheckIsProven() throws {
+    let saved = try JSONDecoder().decode(
+      Configuration.self, from: Data(#"{"offlineSpeechlessDays": 7}"#.utf8))
+    #expect(saved.offlineSpeechless == .send && saved.offlineReadChunk == 300)
+    let odd = try JSONDecoder().decode(
+      Configuration.self, from: Data(#"{"offlineSpeechless": "shred"}"#.utf8))
+    #expect(odd.offlineSpeechless == .send)
+    var hold = Configuration.defaults
+    hold.offlineSpeechless = .hold
+    let again = try JSONDecoder().decode(Configuration.self, from: JSONEncoder().encode(hold))
+    #expect(again.offlineSpeechless == .hold)
+  }
+}
+
 @Suite struct FirstLaunchWaitTests {
   @Test func defaultsToTheWaitsOfTheFirstLaunch() throws {
     let config = try JSONDecoder().decode(Configuration.self, from: Data("{}".utf8))

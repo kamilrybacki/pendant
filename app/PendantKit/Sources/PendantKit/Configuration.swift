@@ -52,6 +52,14 @@ public enum OfflinePolicy: String, Codable, Sendable, CaseIterable {
   case keep
 }
 
+/// What happens to a piece of offline audio the speech check heard no speech in.
+public enum SpeechlessAction: String, Codable, Sendable, CaseIterable {
+  /// Send it anyway: the check only records its reading, until it is proven on the phone.
+  case send
+  /// Hold it on the phone for `offlineSpeechlessDays`, for the user to send or delete.
+  case hold
+}
+
 /// Behaviour values of the app: the schema with defaults and limits, stored on the phone.
 ///
 /// A key missing from a stored document keeps its default, a value out of range is clamped and
@@ -119,8 +127,14 @@ public struct Configuration: Codable, Equatable, Sendable {
   public var offlineMinSpeech: Double
   /// Confidence, 0 to 1, from which the system's sound classifier counts a second as speech.
   public var offlineSpeechConfidence: Double
-  /// Days a piece without speech stays on the phone, to send or delete, before it is deleted;
-  /// 0 deletes it at once.
+  /// What happens to a piece the check heard too little speech in. The check runs and is
+  /// logged either way; it decides only with `hold`, and never for a piece that fills a live
+  /// conversation cut by a disconnection. Send by default: on the iPhone the classifier could
+  /// not tell for every piece of 1 December, and an older build deleted 1 h 50 min of audio on
+  /// such a reading.
+  public var offlineSpeechless: SpeechlessAction
+  /// Days a held piece without speech stays on the phone, to send or delete, before it is
+  /// deleted; 0 deletes it at once.
   public var offlineSpeechlessDays: Double
   /// Receive the transcripts the server announces and keep them with the conversations on the
   /// phone. Off, the app reads nothing back and forgets the transcripts it has.
@@ -219,6 +233,7 @@ public struct Configuration: Codable, Equatable, Sendable {
     offlineReadChunk = 300
     offlineMinSpeech = 1
     offlineSpeechConfidence = 0.5
+    offlineSpeechless = .send
     offlineSpeechlessDays = 7
     transcripts = true
     transcriptCheckFirst = 60
@@ -319,6 +334,9 @@ public struct Configuration: Codable, Equatable, Sendable {
     offlineMinSpeech = number(.offlineMinSpeech, d.offlineMinSpeech, 0...60)
     offlineSpeechConfidence = number(
       .offlineSpeechConfidence, d.offlineSpeechConfidence, 0.1...0.95)
+    offlineSpeechless =
+      SpeechlessAction(rawValue: value(.offlineSpeechless, d.offlineSpeechless.rawValue))
+      ?? d.offlineSpeechless
     offlineSpeechlessDays = number(.offlineSpeechlessDays, d.offlineSpeechlessDays, 0...30)
     transcripts = value(.transcripts, d.transcripts)
     transcriptCheckFirst = number(.transcriptCheckFirst, d.transcriptCheckFirst, 10...3600)
@@ -382,6 +400,7 @@ public struct Configuration: Codable, Equatable, Sendable {
     try c.encode(offlineReadChunk, forKey: .offlineReadChunk)
     try c.encode(offlineMinSpeech, forKey: .offlineMinSpeech)
     try c.encode(offlineSpeechConfidence, forKey: .offlineSpeechConfidence)
+    try c.encode(offlineSpeechless.rawValue, forKey: .offlineSpeechless)
     try c.encode(offlineSpeechlessDays, forKey: .offlineSpeechlessDays)
     try c.encode(transcripts, forKey: .transcripts)
     try c.encode(transcriptCheckFirst, forKey: .transcriptCheckFirst)
@@ -427,7 +446,7 @@ public struct Configuration: Codable, Equatable, Sendable {
     case resumeGrace, pendantName, appearance, displayStyle, accentStyle
     case transcripts, transcriptCheckFirst, transcriptCheckMax, transcriptGiveUp, deleteWaitMax
     case offlineDropPaused, offlineReadWhileRecording, offlinePieceGap, offlinePieceMax,
-      offlineReadChunk, offlineMinSpeech, offlineSpeechConfidence,
+      offlineReadChunk, offlineMinSpeech, offlineSpeechConfidence, offlineSpeechless,
       offlineSpeechlessDays
     case probeTimeout, searchPatience, linkPatience, storageStopQuiet
   }

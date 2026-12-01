@@ -302,19 +302,21 @@ deduplication (not needed) and a separate conversation for every piece of an int
 
 The pendant writes to its memory at any sound, not only at speech: the first real download
 brought a night of clicks, one every 620 s, as 67 conversations of 90 s with 0.4 s of sound
-each. Before saving a piece the app runs it through the system's sound classifier
-(SoundAnalysis, on the phone); under `offlineMinSpeech` seconds of speech (1 s at confidence
-0.5) the piece is not sent but kept on the phone for `offlineSpeechlessDays` (7), where the
-user can send or delete it, then deleted. On 15 real pieces it found 1.5 to 104 s in those
-with speech, 0 to 1 s in noise, music and coughs. The phone holds the only copy, since the
-pendant frees what it sends: a guess decides what goes now, never what is lost, so the
-threshold leans towards sending and a piece the classifier could not judge (an error, or far
-fewer windows than the audio holds) is sent. Only offline audio: a live conversation is
-opened and closed by the user. Rejected: deleting at once (the first version: a whole
-download read as silence and nothing could be checked), an energy threshold (a rustle of
-34 s has more sound than a short sentence) and leaving it all to the server (it would
-transcribe every click first).
-
+each. Every piece goes through the system's sound classifier (SoundAnalysis, on the phone):
+under `offlineMinSpeech` seconds of speech (1 s at confidence 0.5) it has none. On the Mac
+it found 1.5 to 104 s in 15 real pieces with speech, 0 to 1 s in noise, music and coughs; on
+the iPhone it could not tell for 3 pieces out of 3, and an older build that read "no
+result" as no speech deleted 1 h 50 min of audio. So the check decides nothing until it is
+proven on the phone: `offlineSpeechless` sends a piece without speech by default, and only
+set to hold keeps it on the phone for `offlineSpeechlessDays` (7), for the user to send or
+delete. The log records every reading with its windows against those expected, the
+classifier's error and whether the app was in the background. A piece that fills a
+conversation cut by a disconnection, or goes on from one being sent, is never held: the
+filter is against junk conversations, not seconds of a real one. The phone holds the only
+copy, since the pendant frees what it sends: a guess decides what goes now, never what is
+lost. Only offline audio: a live conversation is opened and closed by the user. Rejected:
+deleting at once (the first version), an energy threshold (a rustle of 34 s has more sound
+than a short sentence) and leaving it all to the server (it would transcribe every click).
 
 ## 2026-12-01 Memory reads that survive the app
 

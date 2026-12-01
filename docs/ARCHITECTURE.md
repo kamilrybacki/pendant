@@ -32,10 +32,11 @@ set in the app, with address and token. Nexus is the server I use.
 - **Offline**: when disconnected the pendant writes to storage. On connection the app reads
   it and judges it by what it was doing when the pendant left: audio recorded while recording
   goes to the server, the first piece inside the interrupted conversation; audio recorded in
-  pause is deleted; audio it cannot judge is the user's to decide. A piece the system's sound
-  classifier hears no speech in (a click, a night of silence) is not sent: it stays on the
-  phone for a week, for the user to send or delete. Pieces stay on the phone until the server
-  confirms them (`OfflineSync`, `OfflinePlan`, `SpeechCheck`).
+  pause is deleted; audio it cannot judge is the user's to decide. Every piece goes through
+  the system's sound classifier, and its reading is logged; until the check is proven on the
+  iPhone a piece without speech is still sent, and only with `offlineSpeechless` set to hold
+  does it stay on the phone for a week instead, for the user to send or delete. Pieces stay
+  on the phone until the server confirms them (`OfflineSync`, `OfflinePlan`, `SpeechCheck`).
 - **Notes**: one gesture on the button opens a note, one closes it. The app cuts that piece
   out of the stream and sends it to Nexus as a note, separate from the continuous recording.
 - **State**: battery, charging, connection, storage and a heartbeat from the app go to Nexus,
@@ -201,7 +202,7 @@ which on iOS replaced the Flutter plugin.
 | Connection | CoreBluetooth in the background, state restoration after iOS kills the app, reconnection with backoff, reading version and features, writing the time |
 | Audio | Frame reassembly, lost packet count, Opus decoding to PCM |
 | Forwarding | WebSocket to `audio_stream`, one connection per conversation, on-disk queue when the network is down |
-| Storage | Reads offline audio in chunks, saves each chunk as pieces on the phone (the last one kept aside to go on in the next chunk), keeps aside those without speech, sends a piece cut only for its length as `continues` of the one before, advances the pendant's pointer past what is saved; or keeps or clears it, by the policy |
+| Storage | Reads offline audio in chunks, saves each chunk as pieces on the phone (the last one kept aside to go on in the next chunk), checks each for speech (holding those without it only when set to), sends a piece cut only for its length as `continues` of the one before, advances the pendant's pointer past what is saved; or keeps or clears it, by the policy |
 | Gestures | Gesture recognition from firmware events, gesture-action map from the configuration |
 | Conversations | On-phone log of the conversations that went through here (start, end, state, bookmarks), 30 days, no audio |
 | Notes | Cutting the audio between open and close, checking there is voice, sending to the server (M10) |
@@ -309,7 +310,7 @@ range, an unknown one is ignored.
 |---|---|
 | Gestures | Gesture-action map, vibration duration per action |
 | Notes (M10) | Maximum duration, voice threshold, pre-roll (seconds taken before the gesture) |
-| Storage | Offline audio policy: send (default, only to a server that declares `offline`), clear or keep; delete what was recorded in pause (on) or ask; download also while recording (off); silence that starts a new piece (5 min); longest piece (30 min); audio per read (5 min, what a read can lose if the app dies mid-read); speech a piece needs to be sent (1 s) and the classifier's confidence for it (0.5); days a piece without speech stays on the phone (7) |
+| Storage | Offline audio policy: send (default, only to a server that declares `offline`), clear or keep; delete what was recorded in pause (on) or ask; download also while recording (off); silence that starts a new piece (5 min); longest piece (30 min); audio per read (5 min, what a read can lose if the app dies mid-read); speech a piece needs to count as speech (1 s) and the classifier's confidence for it (0.5); what happens to a piece without it, send (default) or hold, never held when it fills a cut conversation; days a held piece stays on the phone (7) |
 | State | Which local notifications and after how long, low battery threshold; heartbeat interval (M8) |
 | Forwarding | Language, ping interval, reconnection time |
 | Transcripts | On or off ("Trascrizioni sul telefono" in Server, on by default; off forgets the ones on the phone), first read after the close (60 s), longest wait between reads (15 min, doubling up to it), give-up time (one day); longest wait for the server to finish closing a conversation before deleting it (60 s) |
