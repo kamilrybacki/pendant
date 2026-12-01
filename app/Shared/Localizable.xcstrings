@@ -3438,6 +3438,16 @@
         }
       }
     },
+    "Send it again" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mandalo di nuovo"
+          }
+        }
+      }
+    },
     "Send to the server" : {
       "localizations" : {
         "it" : {
@@ -4700,6 +4710,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Il server parla un protocollo diverso"
+          }
+        }
+      }
+    },
+    "The server’s answer names no conversation." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La risposta del server non nomina nessuna conversazione."
           }
         }
       }

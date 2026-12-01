@@ -726,25 +726,33 @@ final class OfflineSync {
       piece, continues: decision.continues, more: decision.more, audio: audio,
       boundary: boundary, device: link.pendantID, language: capture.config.language)
     do {
-      let (data, response) = try await session.data(for: request)
+      // A redirect is not followed: it is an answer to retry, never a confirmation.
+      let (data, response) = try await session.data(for: request, delegate: NoRedirects.shared)
       let status = (response as? HTTPURLResponse)?.statusCode ?? 0
       log.record(
         "offlineUpload",
         "\(piece.key), HTTP \(status)"
           + (decision.more.map { ", more \($0)" } ?? "")
           + (decision.continues.map { ", continues \($0)" } ?? ""))
-      let answer = PieceAnswer(status: status == 0 ? nil : status)
-      // An answer the app acts on, also a refusal, is the server there; one to retry is not.
-      if answer == .retry {
-        health.failed(
-          ServerProbeOutcome.classify(httpStatus: status == 0 ? nil : status), audioWaits: true,
-          keptFor: capture.config.pendingAudioHours * 3600)
-      } else {
+      let answer = PieceAnswer(status: status == 0 ? nil : status, body: data)
+      // Only an answer of the protocol, also a refusal, is the server there: a proxy's error
+      // page, a redirect or a login page is not.
+      if answer.isFromServer {
         health.reached()
+      } else {
+        let outcome: ServerProbeOutcome =
+          status == 200 || status == 201
+          ? .protocolMismatch : ServerProbeOutcome.classify(httpStatus: status == 0 ? nil : status)
+        health.failed(
+          outcome, audioWaits: true, keptFor: capture.config.pendingAudioHours * 3600)
       }
       switch answer {
-      case .accepted:
-        break
+      case .accepted(let submission, let continued):
+        guard received((submission, continued), for: piece) else {
+          retryLater()
+          return false
+        }
+        return true
       case .busy:
         // The server is still working on the same key: ask again when it says.
         let wait =
@@ -754,7 +762,8 @@ final class OfflineSync {
         retryLater(after: wait)
         return false
       case .refused:
-        // It would refuse it again: kept for the user to delete, and the rest goes on.
+        // It would refuse it again: kept for the user to send again or delete, and the rest
+        // goes on.
         reject(
           piece,
           Self.reason(data)
@@ -765,15 +774,12 @@ final class OfflineSync {
           piece,
           status == 401 || status == 403
             ? String(localized: "The server rejected the token.")
-            : String(localized: "The server answered with an error (\(status))."))
+            : status == 200 || status == 201
+              ? String(localized: "The server’s answer names no conversation.")
+              : String(localized: "The server answered with an error (\(status))."))
         retryLater()
         return false
       }
-      guard received(Self.answer(data), for: piece) else {
-        retryLater()
-        return false
-      }
-      return true
     } catch {
       log.record("offlineUpload", "\(piece.key), \(error.localizedDescription)")
       health.failed(
@@ -820,7 +826,9 @@ final class OfflineSync {
         piece, submission: answer.submission, continued: answer.continued,
         delivered: piece.conversation.map { id in !hasPieces(of: id) } ?? true)
     }
-    if let id = piece.conversation, manifest.removal(id) == .deleteWhenSent, !hasPieces(of: id) {
+    if let id = piece.conversation, manifest.removal(id) == .deleteWhenSent,
+      !hasPendingPieces(of: id)
+    {
       onDeleteDue?(id)
     }
     if let error = Self.removeFile(audioURL(piece.id)) {
@@ -877,6 +885,11 @@ final class OfflineSync {
     manifest.nextSegment(of: conversation, after: opened, frames: frames)
   }
 
+  /// Whether pieces of a conversation still wait to go to the server.
+  func hasPendingPieces(of conversation: UUID) -> Bool {
+    manifest.pieces.contains { $0.conversation == conversation && $0.state == .pending }
+  }
+
   /// Whether pieces of a conversation still wait on the phone, to send or to decide.
   func hasPieces(of conversation: UUID) -> Bool {
     manifest.pieces.contains { $0.conversation == conversation }
@@ -891,13 +904,19 @@ final class OfflineSync {
     save()
   }
 
-  /// The server will not take a piece: it stays on the phone for the user to delete.
+  /// The server will not take a piece: it stays on the phone for the user to send again or
+  /// delete. A conversation to delete once its pieces are on the server does not wait for it.
   private func reject(_ piece: Piece, _ reason: String) {
     guard let i = manifest.pieces.firstIndex(where: { $0.id == piece.id }) else { return }
     manifest.pieces[i].state = .rejected
     manifest.pieces[i].lastError = reason
     log.record("offlineRejected", "\(piece.key), \(reason)")
     save()
+    if let id = piece.conversation, manifest.removal(id) == .deleteWhenSent,
+      !hasPendingPieces(of: id)
+    {
+      onDeleteDue?(id)
+    }
   }
 
   /// Deletes a piece the user gave up on.
@@ -1047,16 +1066,6 @@ final class OfflineSync {
     return body
   }
 
-  /// The submission in the server's answer, and whether it folded the piece into another.
-  static func answer(_ data: Data) -> (submission: Submission?, continued: Bool) {
-    guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-      let id = object["id"] as? String
-    else { return (nil, false) }
-    let url = object["url"] as? String
-    let expires = (object["expires_at"] as? String).flatMap(ISODate.parse)
-    return (Submission(id: id, url: url, expiresAt: expires), object["continued"] as? Bool ?? false)
-  }
-
   private func audioURL(_ id: UUID) -> URL {
     Self.directory.appending(path: "\(id.uuidString).ogg")
   }
@@ -1087,5 +1096,19 @@ final class OfflineSync {
     }
     storageFailing = false
     return true
+  }
+}
+
+/// Keeps an upload from following a redirect: the protocol takes a redirect as an answer to
+/// retry, and a followed one could end on a page that answers 200 (docs/PROTOCOL.md,
+/// `offline`).
+final class NoRedirects: NSObject, URLSessionTaskDelegate {
+  static let shared = NoRedirects()
+
+  func urlSession(
+    _ session: URLSession, task: URLSessionTask,
+    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest
+  ) async -> URLRequest? {
+    nil
   }
 }

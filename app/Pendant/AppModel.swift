@@ -682,7 +682,7 @@ final class AppModel {
         localized:
           "The server didn’t find it, maybe it was already deleted: I’ve removed it from this phone."
       )
-    case .stillOpen where offline.hasPieces(of: id):
+    case .stillOpen where offline.hasPendingPieces(of: id):
       // The server keeps it open until its last piece arrives: they go, and the deletion
       // follows them.
       offline.deleteWhenSent(id)
@@ -708,7 +708,7 @@ final class AppModel {
   /// all on the server.
   private func resumeDeletions() {
     for due in offline.deletionsDue
-    where !(due.afterPieces && offline.hasPieces(of: due.conversation)) {
+    where !(due.afterPieces && offline.hasPendingPieces(of: due.conversation)) {
       Task { _ = await deleteEverywhere(due.conversation, background: true) }
     }
   }

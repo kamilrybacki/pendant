@@ -143,9 +143,25 @@ private func packet(_ seq: UInt64, _ seconds: Double) -> StoredPacket {
     #expect(PieceQueue.next([legacy], targets: [:], serverPieces: false)?.continues == "old")
   }
 
+  @Test func waitsForARefusedFirstPieceBeforeOpeningTheConversation() {
+    let c = UUID()
+    let other = UUID()
+    let queue = [
+      piece(c, 0, origin: .offline, state: .rejected), piece(c, 1, origin: .offline),
+      piece(other, 2, origin: .offline),
+    ]
+    // The conversation has no submission: its later piece waits, others go.
+    #expect(PieceQueue.next(queue, targets: [:], serverPieces: true)?.piece == queue[2].id)
+    // Once the conversation has its submission, a refused piece no longer holds the rest.
+    let named = [c: PieceTarget(submission: "s", streams: false, going: false)]
+    #expect(
+      PieceQueue.next(queue, targets: named, serverPieces: true)
+        == PieceUpload(piece: queue[1].id, continues: "s", more: false))
+  }
+
   @Test func skipsPiecesThatAreNotToSend() {
     let c = UUID()
-    let queue = [piece(c, 0, state: .rejected), piece(c, 1, state: .asking), piece(c, 2)]
+    let queue = [piece(c, 0, state: .speechless), piece(c, 1, state: .asking), piece(c, 2)]
     #expect(PieceQueue.next(queue, targets: [:], serverPieces: true)?.piece == queue[2].id)
   }
 
@@ -200,14 +216,23 @@ private func packet(_ seq: UInt64, _ seconds: Double) -> StoredPacket {
   }
 
   @Test func refusesOnlyWhatTheServerWouldRefuseAgain() {
-    #expect(PieceAnswer(status: 201) == .accepted && PieceAnswer(status: 200) == .accepted)
-    #expect(PieceAnswer(status: 409) == .busy)
-    for status in [400, 404, 405, 410, 411, 413, 415, 422] {
-      #expect(PieceAnswer(status: status) == .refused)
+    let body = Data(#"{"type":"Submission","id":"3f2a","url":"/s/3f2a","continued":true}"#.utf8)
+    #expect(
+      PieceAnswer(status: 201, body: body)
+        == .accepted(Submission(id: "3f2a", url: "/s/3f2a"), continued: true))
+    #expect(PieceAnswer(status: 200, body: body).isFromServer)
+    // A 200 that names no submission, as a login page after a redirect, confirms nothing.
+    for page in ["<html>Sign in</html>", "{}", #"{"id": ""}"#, ""] {
+      #expect(PieceAnswer(status: 200, body: Data(page.utf8)) == .retry)
     }
-    for status in [nil, 401, 403, 408, 429, 500, 502, 503, 302] {
-      #expect(PieceAnswer(status: status) == .retry)
+    #expect(PieceAnswer(status: 409, body: Data()) == .busy)
+    #expect(PieceAnswer(status: 413, body: Data()) == .refused)
+    #expect(PieceAnswer(status: 422, body: Data()) == .refused)
+    // A proxy answers these while the server restarts: the piece waits and goes again.
+    for status in [nil, 301, 302, 400, 401, 403, 404, 405, 408, 410, 421, 429, 500, 502, 503] {
+      #expect(PieceAnswer(status: status, body: Data()) == .retry)
     }
+    #expect(!PieceAnswer(status: 404, body: Data()).isFromServer)
   }
 
   @Test func dropsTheOldestAudioPastTheBound() {

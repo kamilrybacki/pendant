@@ -185,6 +185,7 @@ struct OfflinePage: View {
                 get: { rejecting?.id == piece.id }, set: { if !$0 { rejecting = nil } }),
               titleVisibility: .visible
             ) {
+              Button("Send it again") { model.decideOffline([piece.id], send: true) }
               Button("Delete it", role: .destructive) { model.discardOffline(piece.id) }
               Button("Cancel", role: .cancel) {}
             } message: {

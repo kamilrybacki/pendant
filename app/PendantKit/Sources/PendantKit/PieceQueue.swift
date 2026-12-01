@@ -47,29 +47,46 @@ public struct PieceUpload: Equatable, Sendable {
   }
 }
 
-/// What the app does with the server's answer to the upload of a piece.
+/// What the app does with the server's answer to the upload of a piece (docs/PROTOCOL.md,
+/// `offline`): only 413 and 422 refuse a piece, and a piece is confirmed only by a 200 or 201
+/// whose body names its submission. The phone deletes its copy on nothing less.
 public enum PieceAnswer: Equatable, Sendable {
-  /// 200 or 201: the server has it.
-  case accepted
+  /// 200 or 201 naming the submission: the server has it; `continued` when it went into the
+  /// conversation it continues.
+  case accepted(Submission, continued: Bool)
   /// 409: the server is still working on the same key; ask again when it says.
   case busy
-  /// A client error the server would give again (413, 422, 400, 404 and the like): the piece is
-  /// kept as refused, with the server's reason, and the queue goes on.
+  /// 413 or 422: the server would refuse it again. The piece is kept as refused, with the
+  /// server's reason, and the queue goes on.
   case refused
-  /// The token (401, 403), a server error, too many requests, or no answer: the queue stops and
-  /// tries again later.
+  /// Anything else, a redirect, a 404 from a proxy while the server restarts, a 200 that is
+  /// not a submission (a login page), or no answer: the queue stops and tries again later with
+  /// the same key.
   case retry
 
-  /// The answer for an HTTP status; nil is no answer at all.
-  public init(status: Int?) {
+  /// The answer for an HTTP status and its body; a nil status is no answer at all.
+  public init(status: Int?, body: Data) {
     switch status {
-    case 200, 201: self = .accepted
+    case 200, 201:
+      guard let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+        let id = object["id"] as? String, !id.isEmpty
+      else {
+        self = .retry
+        return
+      }
+      let url = (object["url"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+      let expires = (object["expires_at"] as? String).flatMap(ISODate.parse)
+      self = .accepted(
+        Submission(id: id, url: url, expiresAt: expires),
+        continued: object["continued"] as? Bool ?? false)
     case 409: self = .busy
-    case 401, 403, 408, 429: self = .retry
-    case .some(400...499): self = .refused
+    case 413, 422: self = .refused
     default: self = .retry
     }
   }
+
+  /// Whether the server itself answered as the protocol says: its health reads as reached.
+  public var isFromServer: Bool { self != .retry }
 }
 
 /// The upload order of the pieces on the phone and the bound on what they may hold.
@@ -85,7 +102,23 @@ public enum PieceQueue {
     _ pieces: [OfflineManifest.Piece], targets: [UUID: PieceTarget], serverPieces: Bool
   ) -> PieceUpload? {
     let queue = pieces.filter { $0.state == .pending }
+    // A refused piece of a conversation with no submission yet may still open it, once sent
+    // again: the pieces of that conversation after it wait for it, sent again or deleted,
+    // instead of going without `continues` and opening another.
+    var refusedAt: [UUID: Int] = [:]
+    for (i, piece) in pieces.enumerated() where piece.state == .rejected {
+      guard let c = piece.conversation, refusedAt[c] == nil, targets[c]?.submission == nil,
+        piece.continues == nil
+      else { continue }
+      refusedAt[c] = i
+    }
+    let position = Dictionary(uniqueKeysWithValues: pieces.enumerated().map { ($1.id, $0) })
     for (i, piece) in queue.enumerated() {
+      if let c = piece.conversation, let refused = refusedAt[c],
+        let at = position[piece.id], refused < at
+      {
+        continue
+      }
       let target = piece.conversation.flatMap { targets[$0] }
       let streams = target?.streams ?? false
       let speaksPieces = !streams && (serverPieces || piece.origin == .live)
