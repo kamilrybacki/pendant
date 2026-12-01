@@ -14,7 +14,7 @@ DEVICE ?= $(shell xcrun devicectl list devices --json-output /dev/stdout 2>/dev/
 
 .DEFAULT_GOAL := help
 .PHONY: help project build install run test lint format check strings credentials logs devices clean \
-	sim screens readme-images icon
+	sim screens readme-images icon reading
 
 help: ## List the commands
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -33,11 +33,35 @@ build: project ## Build and sign for the connected iPhone
 		CURRENT_PROJECT_VERSION=$(BUILD_NUMBER) -quiet build
 	python3 ../scripts/catalogs.py sync $(DERIVED)
 
-install: build ## Install on the iPhone
+install: build ## Install on the iPhone; refuses while the app reads the pendant's memory, unless FORCE=1
+	@$(MAKE) --no-print-directory reading
 	xcrun devicectl device install app --device $(DEVICE) $(APP)
 
 run: install ## Install and launch on the iPhone
 	xcrun devicectl device process launch --device $(DEVICE) $(BUNDLE_ID)
+
+# An install restarts the app, and the pendant frees what it streams: a memory read in flight
+# then streams into nothing (22 minutes of audio on 1 December 2026). The app's offline manifest
+# names the read in progress in `readingFrom`. Checked after the build, right before the
+# install. Without the manifest (the app not installed yet, the iPhone unreachable) it refuses
+# too, since it cannot tell.
+OFFLINE_MANIFEST := Library/Application Support/offline/manifest.json
+FORCE ?=
+
+reading: ## Fail while the app on the iPhone is reading the pendant's memory (FORCE=1 skips)
+	@if [ -n "$(FORCE)" ]; then echo "FORCE=1: not checking for a memory read."; exit 0; fi; \
+	test -n "$(DEVICE)" || { echo "No iPhone connected"; exit 1; }; \
+	tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	if ! xcrun devicectl device copy from --device $(DEVICE) --domain-type appDataContainer \
+		--domain-identifier $(BUNDLE_ID) --source "$(OFFLINE_MANIFEST)" \
+		--destination "$$tmp/manifest.json" >/dev/null 2>&1; then \
+		echo "Can't read the app's offline manifest from the iPhone (not installed yet, or"; \
+		echo "unreachable), so can't tell whether it is reading the pendant. FORCE=1 to go on."; \
+		exit 1; \
+	fi; \
+	python3 -I -c "import json,sys; r=json.load(open(sys.argv[1])).get('readingFrom'); \
+		r is None or sys.exit('The app is reading the pendant memory (from packet %s): installing' \
+		' now loses the rest of the read. Wait for it to end, or FORCE=1.' % r)" "$$tmp/manifest.json"
 
 test: ## Test the PendantKit package, no iPhone needed
 	cd PendantKit && swift test

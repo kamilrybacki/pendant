@@ -415,6 +415,10 @@ and dark.
   (signing of 27/11/2026); Time Sensitive notifications do not: Xcode rejects the profile, so
   a notification does not get through a Focus mode as long as the app is signed with the free
   account.
+- **Installing during a memory read**: an install restarts the app, and the rest of a read in
+  flight is lost (1 December 2026). `make install` and `make run` read the app's offline
+  manifest from the iPhone first and refuse while it names a read in progress, or when they
+  cannot read it; `FORCE=1` skips the check.
 - **If the app passes the trial**: developer account at $99 a year, the certificate lasts one
   year.
 - **Omi app**: stays installed, with the pendant forgotten and tap actions off. For a
