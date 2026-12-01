@@ -344,3 +344,22 @@ asks the user. A file that still cannot be read is moved aside with a dated name
 with its error; the audio files stay. Rejected the synthesized decoder with optional fields
 (every new field would have to stay optional forever) and stopping the app until the file is
 repaired (the pendant's memory keeps filling, and nobody can repair a file on the phone).
+
+## 2026-12-01 Conversations in confirmed pieces
+
+The stream has no confirmation and no time of its own: on 1 December an unstable mobile network
+turned one conversation into three with wrong times, and an app death loses the queue in memory
+(up to 30 minutes). With a server that declares `pieces`, every conversation travels as the
+pendant's memory does: frames go to a segment file as they arrive (at most `liveFlushEvery`, 1 s,
+lost to an app death), each segment of about a minute becomes a piece in the one manifest and
+queue, and a piece leaves the phone only when the server confirms it, with its real time. The
+conversation's identity and boundaries are the app's, pause and resume, not the connection's.
+Every piece names its conversation and the upload resolves the rest (`PieceQueue`): `continues`
+is its submission, `more` says more follows, the last piece of a conversation still going waits
+so the closing piece carries audio. This replaces the `after` chain of the memory. The mode is
+chosen when a conversation starts, from the last `Hello` (asked over HTTP too), and never
+changes inside it; the stream stays, unchanged, for servers of the base protocol. Audio waiting
+on the phone is bounded (`pendingAudioHours`, 72 h). Rejected: only a longer server grace (still
+no confirmation, still the arrival time, still lost on an app death), and the stream with
+confirmations (acknowledged frames and a resend window on the WebSocket: a second protocol to
+maintain beside the memory's upload, which already has keys, real times and confirmation).

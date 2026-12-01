@@ -27,8 +27,13 @@ The app does not know Nexus: it speaks a protocol (today the `audio_stream` one)
 set in the app, with address and token. Nexus is the server I use.
 
 - **Continuous recording**: as long as the pendant is connected and I am not paused, the app
-  forwards the audio to `audio_stream`. One connection is one conversation: it opens on resume
-  and closes on pause.
+  forwards the audio to the server. A conversation opens on resume and closes on pause, and
+  travels one of two ways, chosen when it starts and kept to its end, also when it resumes
+  after a disconnection. With a server whose last `Hello` declares `pieces`, it travels in
+  confirmed pieces: the frames go to a segment file on the phone, each segment of about a
+  minute becomes a piece in the same queue as the pendant's memory, and each piece stays on the
+  phone until the server confirms it; the conversation's identity and boundaries are the app's.
+  Otherwise it streams on a WebSocket, one connection per conversation, with no confirmation.
 - **Offline**: when disconnected the pendant writes to storage. On connection the app reads
   it and judges it by what it was doing when the pendant left: audio recorded while recording
   goes to the server, the first piece inside the interrupted conversation; audio recorded in
@@ -201,8 +206,11 @@ which on iOS replaced the Flutter plugin.
 |---|---|
 | Connection | CoreBluetooth in the background, state restoration after iOS kills the app, reconnection with backoff, reading version and features, writing the time |
 | Audio | Frame reassembly, lost packet count, Opus decoding to PCM |
-| Forwarding | WebSocket to `audio_stream`, one connection per conversation, a queue in memory when the network is down (`FrameSpool`: lost if the app dies) |
-| Storage | Reads offline audio in chunks, saves each chunk as pieces on the phone (the last one kept aside to go on in the next chunk), checks each for speech (holding those without it only when set to), sends a piece cut only for its length as `continues` of the one before, advances the pendant's pointer past what is saved; or keeps or clears it, by the policy |
+| Forwarding, stream | WebSocket to `audio_stream`, one connection per conversation, a queue in memory when the network is down (`FrameSpool`: lost if the app dies) |
+| Forwarding, pieces | Each frame of a conversation in pieces, with its time, to an open segment file (`LiveRecorder`, format in `LiveSegment`); a closed segment becomes a piece in the queue of the pendant's memory |
+| Storage | Reads offline audio in chunks, saves each chunk as pieces on the phone (the last one kept aside to go on in the next chunk), checks each for speech (holding those without it only when set to), advances the pendant's pointer past what is saved; or keeps or clears it, by the policy |
+| Upload queue | Every piece on the phone, of the memory or live, names its conversation; `PieceQueue` picks the next and resolves `continues` (the conversation's submission) and `more`, holding the last piece of a conversation still going; one at a time, retried with growing waits (`OfflineSync`) |
+| Server status | One picture for the screens and the notification, whichever way the audio travels: reachable or why not, last contact, audio waiting on the phone (`ServerHealth`) |
 | Gestures | Gesture recognition from firmware events, gesture-action map from the configuration |
 | Conversations | On-phone log of the conversations that went through here (start, end, state, bookmarks), 30 days, no audio |
 | Notes | Cutting the audio between open and close, checking there is voice, sending to the server (M10) |
@@ -230,7 +238,9 @@ which on iOS replaced the Flutter plugin.
 4. It reads the storage info. If there is offline audio, it handles it according to the
    configured policy.
 5. On disconnection it closes the session without `CloseStream`: Nexus keeps it `interrupted`
-   for 120 s and resumes it if the pendant comes back.
+   for 120 s and resumes it if the pendant comes back. A conversation in pieces closes its
+   segment instead, and its last piece waits on the phone until the conversation resumes, or
+   until the grace runs out, when it goes as the piece that closes it.
 
 ### First launch
 
@@ -259,8 +269,9 @@ Each copy is deleted only when the next one is confirmed. No exceptions for conv
 | Where | Freed when |
 |---|---|
 | Pendant storage | The bytes reach a file on the phone. The firmware frees what it has sent, every couple of seconds of a read, and refuses to send it again: so every byte is written as it arrives, and a read cut short, even by the app being killed, is cut into pieces from that file at the next connection. A read is the only exposure: if the app dies mid-read and iOS keeps the connection, the firmware streams the rest into nothing, so every connection first stops any read and waits for its data to go quiet. The last piece of a read waits in a file of its own until the next read continues it |
-| Offline pieces on the phone | The server confirmed the piece (200 or 201): until then it is an Ogg file in the manifest, sent again with the same idempotency key |
-| App queue | The frame has been sent on the connection to the server. The queue is in memory (`FrameSpool`): if the app dies, what it holds is lost. Beyond the configured capacity (30 minutes by default) the oldest audio is lost, and the app reports it |
+| Live segment | It closes into a piece in the manifest (after `livePieceSeconds`, at the end of the conversation, when the pendant goes). Frames reach the file every `liveFlushEvery` (1 s): an app death loses at most that, and a segment a dead launch left open is closed at the next one |
+| Pieces on the phone | The server confirmed the piece (200 or 201): until then it is an Ogg file in the manifest, sent again with the same idempotency key. Memory and live pieces share the manifest and its bound: past `pendingAudioHours` (72 h of audio) the oldest are dropped, logged and counted on the Offline audio page, and the home warns at 85% as for the stream's queue. Deleting or removing a conversation drops its pieces, and later ones are refused |
+| Stream queue | The frame has been sent on the connection to the server. The queue is in memory (`FrameSpool`): if the app dies, what it holds is lost. Beyond the configured capacity (30 minutes by default) the oldest audio is lost, and the app reports it |
 | In-memory piece on Nexus | Every 30 s it goes to media (`audio_stream` behaviour) |
 
 The state that tracks this custody (the offline manifest, the conversations, the away log)
@@ -269,8 +280,9 @@ has a safe one; a file that is there but cannot be read is moved aside under a d
 recorded in the log with the decoding error, and the audio files it names stay on the phone
 (`SavedFile`, `OfflineManifest`).
 
-Live forwarding has no per-piece confirmation: a Nexus crash loses at most the last 30 s, as
-today with the Omi app. A real confirmation requires an extension of the contract.
+A streamed conversation has no per-piece confirmation: a Nexus crash loses at most the last
+30 s, as with the Omi app. A conversation in pieces has one: a piece leaves the phone only once
+confirmed, with its real time, so a network that drops loses nothing and splits nothing.
 
 ### Gestures and actions
 
@@ -310,9 +322,9 @@ range, an unknown one is ignored.
 |---|---|
 | Gestures | Gesture-action map, vibration duration per action |
 | Notes (M10) | Maximum duration, voice threshold, pre-roll (seconds taken before the gesture) |
-| Storage | Offline audio policy: send (default, only to a server that declares `offline`), clear or keep; delete what was recorded in pause (on) or ask; download also while recording (off); silence that starts a new piece (5 min); longest piece (30 min); audio per read (5 min, what a read can lose if the app dies mid-read); speech a piece needs to count as speech (1 s) and the classifier's confidence for it (0.5); what happens to a piece without it, send (default) or hold, never held when it fills a cut conversation; days a held piece stays on the phone (7) |
+| Storage | Offline audio policy: send (default, only to a server that declares `offline`), clear or keep; delete what was recorded in pause (on) or ask; download also while recording (off); silence that starts a new conversation (5 min, in Offline audio); longest piece (30 min); audio per read (5 min, what a read can lose if the app dies mid-read); speech a piece needs to count as speech (1 s) and the classifier's confidence for it (0.5); what happens to a piece without it, send (default) or hold, never held when it fills a cut conversation; days a held piece stays on the phone (7) |
 | State | Which local notifications and after how long, low battery threshold; heartbeat interval (M8) |
-| Forwarding | Language, ping interval, reconnection time |
+| Forwarding | Language, ping interval, reconnection time; the stream's queue in memory (30 min); for conversations in pieces, the segment length (`livePieceSeconds`, 60 s), how often frames reach the file (`liveFlushEvery`, 1 s) and the audio the pieces on the phone may hold (`pendingAudioHours`, 72 h, in Advanced); the longest wait between two requests of the `Hello` over HTTP (`helloRetryMax`, 10 min) |
 | Transcripts | On or off ("Trascrizioni sul telefono" in Server, on by default; off forgets the ones on the phone), first read after the close (60 s), longest wait between reads (15 min, doubling up to it), give-up time (one day); longest wait for the server to finish closing a conversation before deleting it (60 s) |
 | First launch | How long the connection test waits for the server (`probeTimeout`, 10 s), how long the search scans before showing the likely causes (`searchPatience`, 30 s), how long a connection may stay pending before "Can't connect" (`linkPatience`, 20 s) |
 | Pendant | LED: follows recording (on while recording, off when paused, default), always on, always off; brightness. The firmware picks the colour, the app only the brightness (`led.c`); when disconnected the last saved value applies. The LED on is also the notice for whoever is in front of you |
@@ -324,13 +336,15 @@ protocol was read): they come from the firmware code, the app does not choose th
 
 The protocol is in [PROTOCOL.md](PROTOCOL.md): a base every server implements (WebSocket,
 PCM, `CloseStream`) and additions a server declares in `Hello` (`submission`, `delete`,
-`offline`, `mark`). Today the server is Nexus's `audio_stream`. The app's side:
+`offline`, `pieces`, `mark`). Today the server is Nexus's `audio_stream`. The app's side:
 
 | Part | In the app |
 |---|---|
 | Stream, `Hello`, the `Submission` announcement, `Mark` | `StreamUplink` |
+| `Hello` over HTTP, at launch, on new credentials, again after a failure | `HelloClient` |
 | Reading and deleting submissions | `SubmissionClient`, schedule in `SubmissionSchedule` |
 | Offline audio | `OfflineSync`, judgement and Ogg in `Offline.swift` |
+| Pieces: segments, upload order, `continues` and `more` | `LiveRecorder`, `LiveSegment`, `PieceQueue`, uploads in `OfflineSync` |
 | Connection test | `ServerProbe` |
 
 To add in Nexus, proposed, one at a time when the milestone needs them:
