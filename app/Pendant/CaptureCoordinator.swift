@@ -171,7 +171,7 @@ final class CaptureCoordinator {
     var out: [UUID: Date] = [:]
     if let live = conversations.live { out[live.id] = .distantFuture }
     if let until = controller.resumesUntil(config: config), until > Date(),
-      let cut = conversations.conversations.first, cut.status == .interrupted
+      let cut = conversations.cut
     {
       out[cut.id] = until
     }

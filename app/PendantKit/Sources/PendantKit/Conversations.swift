@@ -154,15 +154,25 @@ public struct ConversationLog: Codable, Equatable, Sendable {
     conversations[i].status = status
   }
 
-  /// Reopens the latest conversation when a disconnection cut it less than `grace` ago: the
-  /// server resumes it too. Returns whether it did.
+  /// The conversation a disconnection or the app's end cut, when the last one recorded on this
+  /// phone was: found by what it is, since a conversation of the pendant's memory that started
+  /// later sorts ahead of it.
+  public var cut: Conversation? {
+    guard let last = conversations.filter({ !$0.isOffline }).max(by: { $0.start < $1.start }),
+      last.status == .interrupted
+    else { return nil }
+    return last
+  }
+
+  /// Reopens the cut conversation when it was cut less than `grace` ago: the server resumes it
+  /// too. Returns whether it did.
   @discardableResult
   public mutating func resume(at date: Date, grace: TimeInterval) -> Bool {
-    guard let first = conversations.first, first.status == .interrupted, let end = first.end,
-      date.timeIntervalSince(end) <= grace
+    guard let cut, let end = cut.end, date.timeIntervalSince(end) <= grace,
+      let i = conversations.firstIndex(where: { $0.id == cut.id })
     else { return false }
-    conversations[0].end = nil
-    conversations[0].status = .live
+    conversations[i].end = nil
+    conversations[i].status = .live
     return true
   }
 

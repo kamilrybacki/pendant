@@ -221,6 +221,23 @@ private func packet(_ seq: UInt64, _ seconds: Double) -> StoredPacket {
     #expect(old.pieceGrace == nil && !old.takesPieces)
   }
 
+  @Test func resumesTheCutConversationAheadOfALaterOneFromTheMemory() {
+    var log = ConversationLog()
+    let c = log.begin(at: t0, transport: .pieces)
+    log.end(at: t0.addingTimeInterval(60), status: .interrupted)
+    // Memory audio recorded after the cut, uploaded meanwhile, sorts ahead of it.
+    log.addOffline(
+      start: t0.addingTimeInterval(70), end: t0.addingTimeInterval(80), submission: nil)
+    #expect(log.conversations.first?.id != c && log.cut?.id == c)
+    let resumed = log.resume(at: t0.addingTimeInterval(100), grace: 120)
+    #expect(resumed && log.live?.id == c)
+    // A conversation recorded after the cut one ended the chance to resume it.
+    log.end(at: t0.addingTimeInterval(200), status: .interrupted)
+    log.begin(at: t0.addingTimeInterval(300))
+    log.end(at: t0.addingTimeInterval(400), status: .sent)
+    #expect(log.cut == nil)
+  }
+
   @Test func keepsItsWayWhenAConversationResumes() {
     var log = ConversationLog()
     let c = log.begin(at: t0, transport: .pieces)
