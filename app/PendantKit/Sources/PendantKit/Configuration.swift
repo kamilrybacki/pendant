@@ -106,6 +106,13 @@ public struct Configuration: Codable, Equatable, Sendable {
   public var offlinePieceMax: Double
   /// Seconds of audio downloaded from the memory in one read: each read is cut into pieces and
   /// saved before the next, so a long memory never sits whole in the phone's memory.
+  ///
+  /// It is also what a read can lose: the firmware frees what it sends, so if the app dies
+  /// mid-read and nothing stops the firmware, the rest of the read streams into nothing
+  /// (1 December 2026: 22 minutes of a 30-minute read). A read moves about 15 s of audio a
+  /// second (18000 packets in about 120 s) and costs about 1 s of commands between two reads,
+  /// so 5 minutes is about 20 s of transfer for 5% overhead. The last piece of a read waits to
+  /// go on in the next one, so a short read does not split a conversation.
   public var offlineReadChunk: Double
   /// Seconds of speech a piece of offline audio needs to be sent: with less, the pendant only
   /// heard noise (a click, a cough, a night of silence) and the piece is deleted. 0 sends all.
@@ -209,7 +216,7 @@ public struct Configuration: Codable, Equatable, Sendable {
     offlineReadWhileRecording = false
     offlinePieceGap = 300
     offlinePieceMax = 1800
-    offlineReadChunk = 1800
+    offlineReadChunk = 300
     offlineMinSpeech = 1
     offlineSpeechConfidence = 0.5
     offlineSpeechlessDays = 7

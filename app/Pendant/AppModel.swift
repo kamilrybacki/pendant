@@ -119,6 +119,7 @@ final class AppModel {
 
   private static let serverInfoKey = "pendant.serverInfo"
   private static let offlineSendKey = "pendant.offlineSendMigrated"
+  private static let readChunkKey = "pendant.readChunkMigrated"
   private static let configKey = "pendant.configuration"
   private static let onboardedKey = "pendant.onboarded"
   private static let firmwareDismissedKey = "pendant.firmwareNoticeDismissed"
@@ -157,6 +158,18 @@ final class AppModel {
         }
       }
       UserDefaults.standard.set(true, forKey: Self.offlineSendKey)
+    }
+    // The configuration is saved whole, and no screen sets the read chunk: a saved 30 minutes
+    // is the old default, not a choice. Once, it takes the new one (DECISIONS 2026-12-01,
+    // "Memory reads that survive the app").
+    if demo == nil, !UserDefaults.standard.bool(forKey: Self.readChunkKey) {
+      if config.offlineReadChunk == 1800 {
+        config.offlineReadChunk = Configuration.defaults.offlineReadChunk
+        if let data = try? JSONEncoder().encode(config) {
+          UserDefaults.standard.set(data, forKey: Self.configKey)
+        }
+      }
+      UserDefaults.standard.set(true, forKey: Self.readChunkKey)
     }
     self.config = config
     ThemeSelection.set(display: config.displayStyle, accent: config.accentStyle)

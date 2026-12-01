@@ -326,5 +326,7 @@ left by a dead launch stops freeing memory nobody saves; with no read running th
 changes nothing (`storage.c` at 3.0.21). Acks carry no command id, so the app counts the stops
 and advances it sends, and a read that has begun ends only with its done: an advance refused
 for a range already passed was read as a refused read, retried, and the second read command
-later cut the first. Rejected adopting the orphan read's data (the bytes in flight while the
-app was dead are gone, so they would land at the wrong `seq`).
+later cut the first. Reads are 5 minutes of audio instead of 30 (`offlineReadChunk`): what a read can
+still lose when nothing stops it, for about 1 s of commands per 20 s of transfer; the last
+piece of a read already waits to go on in the next. Rejected adopting the orphan read's data
+(the bytes in flight while the app was dead are gone, so they would land at the wrong `seq`).

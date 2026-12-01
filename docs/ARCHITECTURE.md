@@ -303,7 +303,7 @@ range, an unknown one is ignored.
 |---|---|
 | Gestures | Gesture-action map, vibration duration per action |
 | Notes (M10) | Maximum duration, voice threshold, pre-roll (seconds taken before the gesture) |
-| Storage | Offline audio policy: send (default, only to a server that declares `offline`), clear or keep; delete what was recorded in pause (on) or ask; download also while recording (off); silence that starts a new piece (5 min); longest piece (30 min); audio per read (30 min); speech a piece needs to be sent (1 s) and the classifier's confidence for it (0.5); days a piece without speech stays on the phone (7) |
+| Storage | Offline audio policy: send (default, only to a server that declares `offline`), clear or keep; delete what was recorded in pause (on) or ask; download also while recording (off); silence that starts a new piece (5 min); longest piece (30 min); audio per read (5 min, what a read can lose if the app dies mid-read); speech a piece needs to be sent (1 s) and the classifier's confidence for it (0.5); days a piece without speech stays on the phone (7) |
 | State | Which local notifications and after how long, low battery threshold; heartbeat interval (M8) |
 | Forwarding | Language, ping interval, reconnection time |
 | Transcripts | On or off ("Trascrizioni sul telefono" in Server, on by default; off forgets the ones on the phone), first read after the close (60 s), longest wait between reads (15 min, doubling up to it), give-up time (one day); longest wait for the server to finish closing a conversation before deleting it (60 s) |
