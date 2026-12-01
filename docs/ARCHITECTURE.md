@@ -153,17 +153,23 @@ per packet, so tens of hours of speech before overwriting.
 | Command | Bytes | What it does |
 |---|---|---|
 | Info | `0x10` | Replies with `read_seq`, `write_seq`, capacity, packets lost to overwriting |
-| Read | `0x11` + `start_seq` (u64) + `count` (u32, optional) | Start, streamed data, end with `next_seq`. `start_seq` must lie between the read and write pointers, else ack `10` (out of range) and nothing else. During the read the firmware moves its read pointer past what it delivered, every 2 s (`storage.c:125-135`): sent is gone |
-| Advance | `0x12` + `new_read_seq` (u64) | Moves the read pointer forward only (`sd_card.c:646-667`): does not delete, makes overwritable |
-| Clear | `0x13` | Resets the ring |
-| Stop | `0x03` | Stops a read. Acknowledged at once, with no end of the read: packets already queued still arrive, so the app ends it after `storageStopQuiet` (2 s) without data |
+| Read | `0x11` + `start_seq` (u64) + `count` (u32, optional) | Start (no ack), streamed data, end with `next_seq`. `start_seq` must lie between the read and write pointers, else ack `10` (out of range) and nothing else. During the read the firmware moves its read pointer past what it delivered, every 2 s (`storage.c:125-135`): sent is gone |
+| Advance | `0x12` + `new_read_seq` (u64) | Moves the read pointer forward only (`sd_card.c:646-667`): does not delete, makes overwritable. Ack `0`, or `10` for a `seq` behind the read pointer |
+| Clear | `0x13` | Resets the ring, then an ack |
+| Stop | `0x03` | Stops a read. Acknowledged at once, with no end of the read: packets already queued still arrive, so the app ends it after `storageStopQuiet` (2 s) without data. With no read running it changes nothing |
 
 All numbers are big-endian, responses arrive on `30295781` (`storage.c`).
 
+- **One command at a time, except stop**: the firmware's storage thread takes info, clear,
+  advance and read only between transfers, in that order; while a read streams they wait for
+  its end. Stop is taken in the write handler and acknowledged at once, so it is the only
+  command that reaches a running read (`storage.c:446-455`, `669-691`, `693-795`). Ack
+  carries no command id: the app counts the stops and advances it sent to tell their acks
+  from a refused read, and once a read has begun only its end closes it.
 - **The firmware advances on its own** during a read, every 2 s, based on what the Bluetooth
-  stack has sent, not on what the app has saved (`storage.c:380-434`). Since advancing does not
-  delete, the app keeps the `seq` range it read and, if saving fails, reads it again until it
-  is overwritten.
+  stack has sent, not on what the app has saved (`storage.c:380-434`). A read refuses any
+  `seq` behind the pointer, so what was sent cannot be read again: the phone holds the only
+  copy, and an advance the app sends for a range the firmware already passed is skipped.
 - **Without a valid time, offline audio is lost**: the firmware drops writes if the RTC is not
   set (`sd_card.c:680-687`). The app writes the time on every connection.
 
@@ -251,7 +257,7 @@ Each copy is deleted only when the next one is confirmed. No exceptions for conv
 
 | Where | Freed when |
 |---|---|
-| Pendant storage | The bytes reach a file on the phone. The firmware frees what it has sent, every couple of seconds of a read, and refuses to send it again: so every byte is written as it arrives, and a read cut short, even by the app being killed, is cut into pieces from that file at the next connection. The last piece of a read waits in a file of its own until the next read continues it |
+| Pendant storage | The bytes reach a file on the phone. The firmware frees what it has sent, every couple of seconds of a read, and refuses to send it again: so every byte is written as it arrives, and a read cut short, even by the app being killed, is cut into pieces from that file at the next connection. A read is the only exposure: if the app dies mid-read and iOS keeps the connection, the firmware streams the rest into nothing, so every connection first stops any read and waits for its data to go quiet. The last piece of a read waits in a file of its own until the next read continues it |
 | Offline pieces on the phone | The server confirmed the piece (200 or 201): until then it is an Ogg file in the manifest, sent again with the same idempotency key |
 | App queue | The frame has been sent on the connection to the server. Beyond the configured capacity (30 minutes by default) the oldest audio is lost, and the app reports it |
 | In-memory piece on Nexus | Every 30 s it goes to media (`audio_stream` behaviour) |

@@ -315,3 +315,16 @@ download read as silence and nothing could be checked), an energy threshold (a r
 34 s has more sound than a short sentence) and leaving it all to the server (it would
 transcribe every click first).
 
+
+## 2026-12-01 Memory reads that survive the app
+
+The firmware frees what it sends and refuses to send it again, and a read goes on streaming
+after the app dies when iOS keeps the connection for state restoration. On 1 December an app
+relaunched mid-read threw away the rest of a 30-minute read: 22 minutes of audio. Every
+connection now stops any read before reading, and waits for its data to go quiet, so a read
+left by a dead launch stops freeing memory nobody saves; with no read running the stop
+changes nothing (`storage.c` at 3.0.21). Acks carry no command id, so the app counts the stops
+and advances it sends, and a read that has begun ends only with its done: an advance refused
+for a range already passed was read as a refused read, retried, and the second read command
+later cut the first. Rejected adopting the orphan read's data (the bytes in flight while the
+app was dead are gone, so they would land at the wrong `seq`).

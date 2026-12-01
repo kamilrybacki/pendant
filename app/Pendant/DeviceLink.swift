@@ -76,8 +76,23 @@ final class DeviceLink: NSObject {
   var onStorageReadEnd: ((Bool) -> Void)?
   /// A read for `onStorageData` is running.
   private(set) var storageReading = false
+  /// The memory is free for this process's reads. False from the connection until the stop
+  /// sent when the memory's notifications come on has gone quiet: a read started by an earlier
+  /// launch of the app may still be streaming, and the firmware frees what it sends.
+  private(set) var storageSettled = false
   /// When the last bytes of a memory read arrived, to end a stopped read once they stop.
   private var lastStorageData = Date.distantPast
+  /// The stop sent at subscription that is waiting for the data to go quiet, and the bytes of
+  /// someone else's read that arrived meanwhile.
+  private var settling: UUID?
+  private var strayBytes = 0
+  /// Commands whose answer is an ack (stop at once; advance and clear when the firmware's
+  /// storage thread gets to them), so an ack is not taken for a refused read
+  /// (`storage.c` at 3.0.21: a read that starts answers with its begin, not with an ack).
+  private var stopAcksPending = 0
+  private var commandAcksPending = 0
+  /// The running read got its begin: from then on only its end, not an ack, closes it.
+  private var storageReadBegun = false
 
   /// The pendant's id on this phone, for the server to tell pendants apart.
   var pendantID: String? { UserDefaults.standard.string(forKey: Self.savedPeripheralKey) }
@@ -177,7 +192,7 @@ final class DeviceLink: NSObject {
 
   /// Resets the pendant's memory (`storage.c`, command 0x13).
   func clearStorage() {
-    write(Storage.Command.clear, to: OmiGatt.Storage.control)
+    if write(Storage.Command.clear, to: OmiGatt.Storage.control) { commandAcksPending += 1 }
     log.record("storageClear")
   }
 
@@ -186,7 +201,7 @@ final class DeviceLink: NSObject {
   /// The firmware moves its read pointer forward while it sends (`storage.c:380-434`), so the
   /// packets read here are no longer pending.
   func readRing() {
-    guard let info = ringInfo, ringRead == nil else { return }
+    guard let info = ringInfo, ringRead == nil, storageSettled, !storageReading else { return }
     let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     let url = documents.appending(path: "ring-\(info.readSeq).bin")
     FileManager.default.createFile(atPath: url.path(percentEncoded: false), contents: nil)
@@ -198,8 +213,9 @@ final class DeviceLink: NSObject {
 
   /// Reads `count` packets of the memory from `start`, handing the bytes to `onStorageData`.
   func readStorage(from start: UInt64, count: UInt32) {
-    guard ready, ringRead == nil, !storageReading else { return }
+    guard ready, storageSettled, ringRead == nil, !storageReading else { return }
     storageReading = true
+    storageReadBegun = false
     log.record("storageRead", "from \(start), \(count) packets")
     write(Storage.Command.read(from: start, count: count), to: OmiGatt.Storage.control)
   }
@@ -209,7 +225,7 @@ final class DeviceLink: NSObject {
   /// once data has been quiet for `storageStopQuiet`.
   func stopStorageRead() {
     guard storageReading else { return }
-    write(Storage.Command.stop, to: OmiGatt.Storage.control)
+    sendStop()
     log.record("storageReadStop")
     lastStorageData = Date()
     Task { [weak self] in
@@ -229,8 +245,48 @@ final class DeviceLink: NSObject {
 
   /// Moves the memory's read pointer: what is before it may be overwritten.
   func advanceStorage(to seq: UInt64) {
-    write(Storage.Command.advance(to: seq), to: OmiGatt.Storage.control)
+    if write(Storage.Command.advance(to: seq), to: OmiGatt.Storage.control) {
+      commandAcksPending += 1
+    }
     log.record("storageAdvance", "\(seq)")
+  }
+
+  private func sendStop() {
+    if write(Storage.Command.stop, to: OmiGatt.Storage.control) { stopAcksPending += 1 }
+  }
+
+  /// Stops whatever read the firmware is running before this process reads: a launch killed
+  /// mid-read (an install, iOS) leaves the connection up through state restoration, and the
+  /// firmware goes on streaming, and freeing, a read nobody saves. A stop with no read running
+  /// only clears state that is already clear (`storage.c` at 3.0.21, `consume_stop_request`).
+  /// The memory is settled once its data has been quiet for `storageStopQuiet`, so packets of
+  /// the old read never land in a new one.
+  private func settleStorage() {
+    guard !storageSettled, settling == nil, !storageReading, ringRead == nil else { return }
+    let id = UUID()
+    settling = id
+    strayBytes = 0
+    lastStorageData = Date()
+    sendStop()
+    log.record("storageSettle", "stop sent")
+    Task { [weak self] in
+      while let self, self.settling == id {
+        let quiet = self.config.storageStopQuiet
+        let waited = Date().timeIntervalSince(self.lastStorageData)
+        if waited >= quiet {
+          self.settling = nil
+          self.storageSettled = true
+          self.log.record(
+            "storageSettled",
+            self.strayBytes > 0
+              ? "\(self.strayBytes) B of a read left running by an earlier launch dropped"
+              : "no read was running")
+          self.requestRingInfo()
+          return
+        }
+        try? await Task.sleep(for: .seconds(quiet - waited))
+      }
+    }
   }
 
   /// Vibrates the pendant.
@@ -343,6 +399,10 @@ final class DeviceLink: NSObject {
     ringInfo = nil
     ledLevel = nil
     finishRingRead(reason: "disconnected")
+    storageSettled = false
+    settling = nil
+    stopAcksPending = 0
+    commandAcksPending = 0
     if storageReading {
       storageReading = false
       onStorageReadEnd?(false)
@@ -360,12 +420,15 @@ final class DeviceLink: NSObject {
     peripheral.readValue(for: c)
   }
 
-  private func write(_ data: Data, to uuid: String) {
+  /// Writes to a characteristic; false when it is not available.
+  @discardableResult
+  private func write(_ data: Data, to uuid: String) -> Bool {
     guard let peripheral, let c = characteristic(uuid) else {
       log.record("writeSkipped", "\(uuid) not available")
-      return
+      return false
     }
     peripheral.writeValue(data, for: c, type: .withResponse)
+    return true
   }
 
   private func setUp(_ c: CBCharacteristic, on target: CBPeripheral) {
@@ -472,14 +535,17 @@ final class DeviceLink: NSObject {
       )
     case .readBegin(let start, let packets):
       ringRead?.expectedPackets = packets
+      if storageReading { storageReadBegun = true }
       log.record("ringReadBegin", "start \(start), packets \(packets)")
     case .data(let bytes):
+      lastStorageData = Date()
       if storageReading {
-        lastStorageData = Date()
         onStorageData?(bytes)
-      } else {
+      } else if ringRead != nil {
         ringRead?.bytes += bytes.count
         try? ringFile?.write(contentsOf: bytes)
+      } else {
+        strayBytes += bytes.count
       }
     case .done(let code, let next):
       log.record("ringReadDone", "\(code), next \(next)")
@@ -490,11 +556,23 @@ final class DeviceLink: NSObject {
       finishRingRead(reason: "done")
       requestRingInfo()
     case .ack(let code):
-      log.record("storageAck", "\(code)")
-      // A read the firmware refused (out of range, not ready) sends no data and no end.
-      if storageReading, code != .ok {
-        storageReading = false
-        onStorageReadEnd?(false)
+      // A stop answers at once and always with ok; advance and clear answer in the order the
+      // storage thread takes them, before a read written after them. Two ok answers swapped
+      // between a stop and an advance change nothing.
+      if code == .ok, stopAcksPending > 0 {
+        stopAcksPending -= 1
+        log.record("storageAck", "\(code), stop")
+      } else if commandAcksPending > 0 {
+        commandAcksPending -= 1
+        log.record("storageAck", "\(code), advance or clear")
+      } else {
+        log.record("storageAck", "\(code)")
+        // A read the firmware refused (out of range, not ready) sends no data and no end;
+        // once it has begun, its end is the done, never an ack.
+        if storageReading, !storageReadBegun, code != .ok {
+          storageReading = false
+          onStorageReadEnd?(false)
+        }
       }
       requestRingInfo()
     }
@@ -640,7 +718,8 @@ extension DeviceLink: CBPeripheralDelegate {
       if let error {
         log.record("notifyError", "\(characteristic.uuid.uuidString) \(error.localizedDescription)")
       } else if characteristic.uuid.uuidString == OmiGatt.Storage.control {
-        requestRingInfo()
+        // The ring is asked for once the memory is settled.
+        settleStorage()
       } else if characteristic.uuid.uuidString == OmiGatt.Audio.data {
         // Ready once audio flows. Unsubscribing in pause does not make the pendant less
         // connected: only a disconnection clears ready.

@@ -200,8 +200,8 @@ final class OfflineSync {
   /// The app stopped during a read: what reached the file is the only copy left, so it is cut
   /// into pieces before anything else. It waits for the pendant, whose id goes in the keys.
   private func recoverRead() {
-    guard let from = manifest.readingFrom, link.ready, !link.storageReading, activity == .idle,
-      !planning
+    guard let from = manifest.readingFrom, link.ready, link.storageSettled, !link.storageReading,
+      activity == .idle, !planning
     else { return }
     readStart = from
     readEnd = from
@@ -210,8 +210,9 @@ final class OfflineSync {
 
   private func startReadIfDue(force: Bool = false) {
     let config = capture.config
-    guard link.ready, !link.storageReading, link.ringRead == nil, activity == .idle, !planning,
-      config.offlinePolicy == .send, serverTakesOffline, let info = link.ringInfo
+    guard link.ready, link.storageSettled, !link.storageReading, link.ringRead == nil,
+      activity == .idle, !planning, config.offlinePolicy == .send, serverTakesOffline,
+      let info = link.ringInfo
     else { return }
     guard force || !capture.controller.recording || config.offlineReadWhileRecording else {
       return
@@ -386,8 +387,9 @@ final class OfflineSync {
     if let old = oldCarry { try? FileManager.default.removeItem(at: Self.carryURL(old)) }
     planning = false
     activity = .idle
-    // Everything read is now on the phone or judged: the memory may overwrite it.
-    if advance, link.ready { link.advanceStorage(to: cursor) }
+    // Everything read is now on the phone or judged: the memory may overwrite it. A cursor at
+    // or behind the firmware's pointer has nothing to free, and the firmware would refuse it.
+    if advance, link.ready, cursor > link.ringInfo?.readSeq ?? 0 { link.advanceStorage(to: cursor) }
     startUploads()
     // Nothing to send (all silence or kept as the tail): the next read starts here.
     if uploadTask == nil { startReadIfDue() }
