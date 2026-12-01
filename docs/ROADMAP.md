@@ -34,7 +34,8 @@ hours is still to be measured in use (`ARCHITECTURE.md #Pendant checks`).
   resolved at upload, the mode from the `Hello` over HTTP, one server status, a bound of 72 h.
   Tested in PendantKit and in the simulator's screens. Still to do: deploy the Nexus side, then
   check on the phone a conversation across a network drop, an app killed mid-conversation and
-  a disconnection that resumes, and the metadata Nexus receives.
+  a disconnection that resumes, and the metadata Nexus receives. Known limit: changing server
+  while pieces wait sends them to the new server with the old server's `continues`.
 - [ ] M10 Notes by taps: opening and closing, voice check, sent to the server as a note.
 
 After M10, two weeks of use, then the choice: keep Omi (and the $99 Apple account) or switch to
