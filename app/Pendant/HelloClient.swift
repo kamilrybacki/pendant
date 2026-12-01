@@ -24,15 +24,16 @@ final class HelloClient {
   /// Called with how each attempt went, for the server's status.
   var onOutcome: ((Outcome) -> Void)?
 
+  /// The settings, kept current by the model.
+  var config: Configuration
   private let log: ProbeLog
-  private let config: () -> Configuration
   private let session = URLSession(configuration: .ephemeral)
   private var task: Task<Void, Never>?
   private var failures = 0
   /// Seconds an attempt may take before it counts as unanswered.
   private static let timeout: TimeInterval = 20
 
-  init(log: ProbeLog, config: @escaping () -> Configuration) {
+  init(log: ProbeLog, config: Configuration) {
     self.log = log
     self.config = config
   }
@@ -53,7 +54,7 @@ final class HelloClient {
       guard !Task.isCancelled, Credentials.load() == credentials else { return }
       onOutcome?(outcome)
       guard case .failed = outcome else { return }
-      let delay = reconnectDelay(attempt: failures, maximum: config().helloRetryMax)
+      let delay = reconnectDelay(attempt: failures, maximum: config.helloRetryMax)
       failures += 1
       try? await Task.sleep(for: .seconds(delay))
     }

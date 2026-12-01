@@ -80,7 +80,9 @@ final class AppModel {
   /// Asks the server's `Hello` over HTTP: it decides how the next conversation travels.
   private let hello: HelloClient
   /// What the server said about itself the last time a stream opened; base until a `Hello`.
-  private(set) var serverInfo: ServerInfo
+  private(set) var serverInfo: ServerInfo {
+    didSet { offline.serverInfo = serverInfo }
+  }
   let notifier = Notifier()
   /// The server as the app last saw it, whichever way the audio travels.
   let health: ServerHealth
@@ -99,6 +101,8 @@ final class AppModel {
       guard config != oldValue else { return }
       saveConfig()
       capture.config = config
+      health.config = config
+      hello.config = config
       ThemeSelection.set(display: config.displayStyle, accent: config.accentStyle)
       ControlCenter.shared.reloadAllControls()
       scheduleSignatureNotice()
@@ -191,19 +195,22 @@ final class AppModel {
         + (demo.map { ", demo \($0.rawValue)" } ?? ""))
     let link = DeviceLink(log: log, config: config)
     self.link = link
-    let health = ServerHealth(notifier: notifier) { AppModel.shared.config }
+    // What these objects need of the model is handed to them as values, never read back
+    // through `AppModel.shared`: this initialiser runs inside the singleton's own
+    // initialisation, and anything it calls that reads the singleton would crash the launch.
+    let storedInfo =
+      UserDefaults.standard.data(forKey: Self.serverInfoKey).flatMap {
+        try? JSONDecoder().decode(ServerInfo.self, from: $0)
+      } ?? .base
+    let health = ServerHealth(notifier: notifier, config: config)
     self.health = health
     capture = CaptureCoordinator(
       link: link, config: config, log: log, notifier: notifier, health: health)
     transcripts = SubmissionClient(capture: capture, log: log)
-    offline = OfflineSync(link: link, capture: capture, log: log, health: health) {
-      AppModel.shared.serverInfo
-    }
-    hello = HelloClient(log: log) { AppModel.shared.config }
-    serverInfo =
-      UserDefaults.standard.data(forKey: Self.serverInfoKey).flatMap {
-        try? JSONDecoder().decode(ServerInfo.self, from: $0)
-      } ?? .base
+    offline = OfflineSync(
+      link: link, capture: capture, log: log, health: health, serverInfo: storedInfo)
+    hello = HelloClient(log: log, config: config)
+    serverInfo = storedInfo
     if let demo {
       credentials = demo.credentials
       serverInfo = demo.serverInfo

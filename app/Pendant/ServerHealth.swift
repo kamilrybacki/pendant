@@ -24,10 +24,11 @@ final class ServerHealth {
   /// Since when the server has failed while audio waited for it.
   private(set) var unreachableSince: Date?
 
+  /// The settings, kept current by the model.
+  var config: Configuration
   private let notifier: Notifier
-  private let config: () -> Configuration
 
-  init(notifier: Notifier, config: @escaping () -> Configuration) {
+  init(notifier: Notifier, config: Configuration) {
     self.notifier = notifier
     self.config = config
   }
@@ -48,7 +49,6 @@ final class ServerHealth {
     state = .failing(outcome)
     guard audioWaits, unreachableSince == nil else { return }
     unreachableSince = Date()
-    let config = config()
     guard config.notifyUplink else { return }
     let host = Credentials.load()?.host ?? String(localized: "the server")
     notifier.schedule(

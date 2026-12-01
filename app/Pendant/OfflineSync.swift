@@ -62,7 +62,8 @@ final class OfflineSync {
   private let log: ProbeLog
   /// Where the uploads report how the server answers.
   private let health: ServerHealth
-  private let server: () -> ServerInfo
+  /// What the server said about itself last, kept current by the model.
+  var serverInfo: ServerInfo
   private let session = URLSession(configuration: .ephemeral)
   private var readFile: FileHandle?
   private var readStart: UInt64 = 0
@@ -95,13 +96,13 @@ final class OfflineSync {
 
   init(
     link: DeviceLink, capture: CaptureCoordinator, log: ProbeLog, health: ServerHealth,
-    server: @escaping () -> ServerInfo
+    serverInfo: ServerInfo
   ) {
     self.link = link
     self.capture = capture
     self.log = log
     self.health = health
-    self.server = server
+    self.serverInfo = serverInfo
     let saved = log.loadState(Manifest.self, from: Self.manifestURL, or: Manifest())
     // Without its manifest the read file has no start: kept aside, it is not overwritten by
     // the next read. The pieces' audio files stay where they are.
@@ -120,7 +121,7 @@ final class OfflineSync {
   }
 
   /// Whether the server takes offline audio.
-  var serverTakesOffline: Bool { server().supports(.offline) }
+  var serverTakesOffline: Bool { serverInfo.supports(.offline) }
 
   /// Looks again: the ring was reported, the server introduced itself, recording stopped.
   func poke() {
@@ -340,7 +341,7 @@ final class OfflineSync {
     planning = true
     let config = capture.config
     let away = capture.away
-    let serverMax = server().offlineMaxSeconds
+    let serverMax = serverInfo.offlineMaxSeconds
     // Whether the app was in the background while the classifier ran, for the log: on the
     // iPhone it could not tell for every piece of 1 December, and the background is a suspect.
     let stateBefore = Self.appState
@@ -417,7 +418,7 @@ final class OfflineSync {
           Self.judge(
             Part(
               data: tailData, first: tail, holdTail: false, carried: result.tailConversation),
-            capture.away, capture.config, server().offlineMaxSeconds
+            capture.away, capture.config, serverInfo.offlineMaxSeconds
           ).pieces, app: "app \(Self.appState)")
       }
     }
@@ -519,7 +520,7 @@ final class OfflineSync {
     let going = Set(capture.going.keys)
     return PieceQueue.next(
       manifest.pieces, targets: capture.conversations.targets(going: going),
-      serverPieces: server().supports(.pieces))
+      serverPieces: serverInfo.supports(.pieces))
   }
 
   /// Sends the pieces one at a time, in the order the queue decides, until none is due or one
@@ -577,7 +578,7 @@ final class OfflineSync {
   private func upload(_ piece: Piece, _ decision: PieceUpload) async -> Bool {
     guard let credentials = Credentials.load(), let base = credentials.httpBase,
       let url = URL(
-        string: server().offlineURL ?? ServerInfo.defaultOfflinePath, relativeTo: base)?
+        string: serverInfo.offlineURL ?? ServerInfo.defaultOfflinePath, relativeTo: base)?
         .absoluteURL
     else {
       fail(piece, String(localized: "No server set up."))
