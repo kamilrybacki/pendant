@@ -90,6 +90,20 @@ private let manifestOfNovember30 = """
     #expect(!written.contains("\"after\""))
   }
 
+  @Test func sweepsOnlyWhatAManifestReadFromDiskProvesLeftOver() throws {
+    let m = try JSONDecoder().decode(OfflineManifest.self, from: Data(manifestOfDecember1.utf8))
+    let named = "11111111-2222-3333-4444-555555555555.ogg"
+    let files = [
+      named, "AAAAAAAA-0000-0000-0000-000000000000.ogg", "carry-ABC.bin", "carry-OLD.bin",
+      "read.bin", "manifest.json", "manifest.unreadable-20261201-181110.json",
+    ]
+    #expect(
+      OfflineManifest.leftovers(files, manifest: m)
+        == ["AAAAAAAA-0000-0000-0000-000000000000.ogg", "carry-OLD.bin"])
+    // No manifest read from disk: every file may be the only copy of its audio.
+    #expect(OfflineManifest.leftovers(files, manifest: nil).isEmpty)
+  }
+
   @Test func asksAboutAPieceInAStateItDoesNotKnow() throws {
     let json = """
       {"pieces": [{"id": "11111111-2222-3333-4444-555555555555", "key": "k",

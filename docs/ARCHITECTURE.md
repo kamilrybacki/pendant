@@ -286,7 +286,9 @@ segment file waits for the save of its piece; a piece's audio waits for the save
 save that fails leaves the manifest in memory as it is on disk, and the work is tried again. A
 confirmed piece writes the manifest first (without the piece, with its conversation's
 submission), then the conversation log, then removes its audio: a launch that died in between
-takes the submission back from the manifest and sweeps the audio no manifest names. The
+takes the submission back from the manifest and sweeps the audio no manifest names. Only a
+manifest read whole from disk proves a file is left over: with one set aside, or none, the audio
+files move into an `unclaimed-` folder beside it and nothing is deleted. The
 manifest keeps, per conversation, its submission and where its next live piece starts, so
 neither depends on the conversation log, which can be set aside on its own.
 

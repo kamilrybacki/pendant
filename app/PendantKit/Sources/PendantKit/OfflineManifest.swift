@@ -257,6 +257,21 @@ public struct OfflineManifest: Codable, Equatable, Sendable {
     }
   }
 
+  /// The files of a folder of pieces that `manifest` proves are left over: audio and kept tails
+  /// it does not name, written by a launch that died before the manifest naming them was saved,
+  /// or left after a confirmed piece's manifest was saved. Only a manifest read whole from disk
+  /// proves anything: without one (`nil`: none on disk, or one set aside as unreadable), every
+  /// file may be the only copy of its audio, and none is removable.
+  public static func leftovers(_ files: [String], manifest: OfflineManifest?) -> [String] {
+    guard let manifest else { return [] }
+    let named = Set(manifest.pieces.map { "\($0.id.uuidString).ogg" })
+      .union(manifest.carry.map { [$0.file] } ?? [])
+    return files.filter { name in
+      !named.contains(name)
+        && (name.hasSuffix(".ogg") || (name.hasPrefix("carry-") && name.hasSuffix(".bin")))
+    }
+  }
+
   /// Whether a conversation was deleted everywhere: its pieces are refused.
   public func isRemoved(_ conversation: UUID?) -> Bool {
     removal(conversation) == .deleted

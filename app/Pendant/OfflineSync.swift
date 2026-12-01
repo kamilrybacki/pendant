@@ -109,7 +109,25 @@ final class OfflineSync {
     self.log = log
     self.health = health
     self.serverInfo = serverInfo
-    let saved = log.loadState(Manifest.self, from: Self.manifestURL, or: Manifest())
+    // Whether the manifest was read whole from disk: only then may the sweep remove a file.
+    let readFromDisk: Bool
+    let saved: Manifest
+    switch SavedFile.load(Manifest.self, from: Self.manifestURL) {
+    case .value(let value):
+      saved = value
+      readFromDisk = true
+    case .absent:
+      saved = Manifest()
+      readFromDisk = false
+    case .setAside(let error, let movedTo):
+      log.record(
+        "stateSetAside",
+        "\(Self.manifestURL.lastPathComponent) unreadable, "
+          + (movedTo.map { "moved to \($0.lastPathComponent)" } ?? "could not be moved")
+          + ": \(error)")
+      saved = Manifest()
+      readFromDisk = false
+    }
     // Without its manifest the read file has no start: kept aside, it is not overwritten by
     // the next read. The pieces' audio files stay where they are.
     let leftover =
@@ -122,32 +140,52 @@ final class OfflineSync {
           + aside.lastPathComponent)
     }
     manifest = saved
-    sweep()
+    sweep(readFromDisk: readFromDisk)
     link.onStorageData = { [weak self] bytes in self?.received(bytes) }
     link.onStorageReadEnd = { [weak self] complete in self?.readEnded(complete: complete) }
   }
 
-  /// Removes the audio files and kept tails the manifest does not name: written by a launch that
-  /// died before the manifest that would name them was saved (their audio is still in the read
-  /// file or the segment it came from), or left after a confirmed piece's manifest was saved.
-  private func sweep() {
-    let named =
-      Set(manifest.pieces.map { "\($0.id.uuidString).ogg" })
-      .union(manifest.carry.map { [$0.file] } ?? [])
-    let files: [URL]
+  /// Removes the audio files and kept tails the manifest proves are left over
+  /// (`OfflineManifest.leftovers`, PendantKit, tested). With a manifest that was not read whole
+  /// from disk nothing is touched, and the log says how many files are kept beside it.
+  private func sweep(readFromDisk: Bool) {
+    let files: [String]
     do {
-      files = try FileManager.default.contentsOfDirectory(
-        at: Self.directory, includingPropertiesForKeys: nil)
+      files = try FileManager.default.contentsOfDirectory(atPath: Self.directory.path())
     } catch {
       log.record("offlineSweepFailed", error.localizedDescription)
       return
     }
-    for url in files where !named.contains(url.lastPathComponent) {
-      let name = url.lastPathComponent
-      guard name.hasSuffix(".ogg") || (name.hasPrefix("carry-") && name.hasSuffix(".bin")) else {
-        continue
+    guard readFromDisk else {
+      // Without a manifest read from disk every file may be the only copy of its audio. They
+      // go into a folder of their own, beside the manifest set aside: a manifest saved later
+      // does not name them, and a later sweep would take them for leftovers.
+      let kept = files.filter { $0.hasSuffix(".ogg") || $0.hasPrefix("carry-") }
+      guard !kept.isEmpty else { return }
+      let stamp = Date().formatted(
+        .iso8601.year().month().day().time(includingFractionalSeconds: false)
+      )
+      .replacingOccurrences(of: ":", with: "")
+      let folder = Self.directory.appending(path: "unclaimed-\(stamp)")
+      var moved = 0
+      do {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for name in kept {
+          try FileManager.default.moveItem(
+            at: Self.directory.appending(path: name), to: folder.appending(path: name))
+          moved += 1
+        }
+      } catch {
+        log.record("offlineSweepFailed", "keeping aside: \(error.localizedDescription)")
       }
-      if let error = Self.removeFile(url) {
+      log.record(
+        "offlineSweepSkipped",
+        "no manifest read from disk: \(kept.count) audio files kept, \(moved) in "
+          + folder.lastPathComponent)
+      return
+    }
+    for name in Manifest.leftovers(files, manifest: manifest) {
+      if let error = Self.removeFile(Self.directory.appending(path: name)) {
         log.record("offlineSweepFailed", "\(name): \(error)")
       } else {
         log.record("offlineSwept", name)
