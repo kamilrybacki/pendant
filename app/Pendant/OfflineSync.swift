@@ -87,6 +87,11 @@ final class OfflineSync {
   /// Wakes the queue when a held piece's conversation stops going, and after a failure.
   private var wakeTask: Task<Void, Never>?
   private var retryTask: Task<Void, Never>?
+  /// Wakes the kept tail when the pendant has been away for `offlineTailAwayHours`.
+  private var tailTask: Task<Void, Never>?
+  /// When this launch began: how long the pendant has been away, at worst, when nothing else
+  /// says.
+  private let launchedAt = Date()
   /// Uploads failed in a row: each waits longer before the next try.
   private var failures = 0
   /// A read is being cut into pieces and checked for speech, off the main thread.
@@ -424,16 +429,35 @@ final class OfflineSync {
     plan(parts, cursor: cursor, advance: read > 0)
   }
 
-  /// Cuts the kept tail into pieces when the next read is not about to happen
-  /// (`OfflinePlan.tailWaits`, PendantKit, tested): the policy changed, the server stopped
-  /// taking the memory's audio, the pendant went, or its memory has nothing more.
+  /// Cuts the kept tail into pieces when the next read is not coming (`OfflinePlan.tailWaits`,
+  /// PendantKit, tested): the policy changed, the server stopped taking the memory's audio, the
+  /// memory has nothing more, or the pendant has been away for `offlineTailAwayHours`. A shorter
+  /// absence keeps it: the pendant's memory holds its continuation. It wakes itself then.
   private func releaseTail() {
     guard manifest.carry != nil, link.ringRead == nil, !link.storageReading else { return }
+    let limit = capture.config.offlineTailAwayHours * 3600
+    let now = Date()
+    let awaySince =
+      link.ready
+      ? nil
+      : capture.away.windows.last(where: { $0.to == nil })?.from ?? link.lastSeen ?? launchedAt
     let more = link.ringInfo.map { $0.writeSeq > (manifest.cursor ?? $0.readSeq) }
     let waits = OfflinePlan.tailWaits(
       policy: capture.config.offlinePolicy, serverTakesOffline: serverTakesOffline,
-      pendantReady: link.ready, memoryHasMore: link.ready ? more : nil)
-    if !waits { flushCarry() }
+      awayFor: awaySince.map { now.timeIntervalSince($0) }, awayLimit: limit,
+      memoryHasMore: link.ready ? more : nil)
+    tailTask?.cancel()
+    guard waits else {
+      flushCarry()
+      return
+    }
+    guard let awaySince else { return }
+    let due = awaySince.addingTimeInterval(limit)
+    tailTask = Task { [weak self] in
+      try? await Task.sleep(for: .seconds(max(1, due.timeIntervalSinceNow + 1)))
+      guard !Task.isCancelled else { return }
+      self?.releaseTail()
+    }
   }
 
   /// The tail kept for a next read that will not come: it is cut into pieces on its own.
@@ -594,7 +618,8 @@ final class OfflineSync {
     // or behind the firmware's pointer has nothing to free, and the firmware would refuse it.
     if advance, link.ready, cursor > link.ringInfo?.readSeq ?? 0 { link.advanceStorage(to: cursor) }
     enforceBound()
-    // A read cut by the pendant going kept its tail for a read that is not coming.
+    // A tail kept for a read that is not coming is cut now; one waiting for the pendant to come
+    // back sets its wake.
     releaseTail()
     startUploads()
     // Nothing to send (all silence or kept as the tail): the next read starts here.

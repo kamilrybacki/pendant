@@ -245,16 +245,20 @@ private func packet(_ seq: UInt64, _ seconds: Double) -> StoredPacket {
 
   @Test func cutsTheTailWhenTheNextReadIsNotAboutToHappen() {
     func waits(
-      _ policy: OfflinePolicy = .send, server: Bool = true, ready: Bool = true, more: Bool? = true
+      _ policy: OfflinePolicy = .send, server: Bool = true, away: Double? = nil,
+      more: Bool? = true
     ) -> Bool {
       OfflinePlan.tailWaits(
-        policy: policy, serverTakesOffline: server, pendantReady: ready, memoryHasMore: more)
+        policy: policy, serverTakesOffline: server, awayFor: away, awayLimit: 24 * 3600,
+        memoryHasMore: more)
     }
     #expect(waits() && waits(more: nil))
     #expect(!waits(.keep) && !waits(.clear))
     #expect(!waits(server: false))
-    #expect(!waits(ready: false))
     #expect(!waits(more: false))
+    // A pendant away keeps the tail's continuation: the tail waits, but not for ever.
+    #expect(waits(away: 600, more: nil) && waits(away: 23 * 3600, more: nil))
+    #expect(!waits(away: 24 * 3600, more: nil))
   }
 
   @Test func refusesOnlyWhatTheServerWouldRefuseAgain() {

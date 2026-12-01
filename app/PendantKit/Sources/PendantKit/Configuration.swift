@@ -125,6 +125,15 @@ public struct Configuration: Codable, Equatable, Sendable {
   /// so 5 minutes is about 20 s of transfer for 5% overhead. The last piece of a read waits to
   /// go on in the next one, so a short read does not split a conversation.
   public var offlineReadChunk: Double
+  /// Hours the pendant may stay away while the tail of a read waits for the next read, before
+  /// the tail is cut into pieces on its own. Its continuation stays in the pendant's memory
+  /// while it is away, so a short absence must not split a conversation; but the last piece
+  /// before the tail waits with it, holding its conversation open, and a pendant charged every
+  /// evening that has not come back in a day may not come back soon.
+  public var offlineTailAwayHours: Double
+  /// Failed tries at cutting a read file into pieces before it is set aside, so the reads of
+  /// the pendant's memory can go on: a file that cannot be read would otherwise stop them all.
+  public var offlineReadRetries: Int
   /// Seconds of speech a piece of offline audio needs to be sent: with less, the pendant only
   /// heard noise (a click, a cough, a night of silence) and the piece is deleted. 0 sends all.
   public var offlineMinSpeech: Double
@@ -244,6 +253,8 @@ public struct Configuration: Codable, Equatable, Sendable {
     offlinePieceGap = 300
     offlinePieceMax = 1800
     offlineReadChunk = 300
+    offlineTailAwayHours = 24
+    offlineReadRetries = 5
     offlineMinSpeech = 1
     offlineSpeechConfidence = 0.5
     offlineSpeechless = .send
@@ -348,6 +359,8 @@ public struct Configuration: Codable, Equatable, Sendable {
     offlinePieceGap = number(.offlinePieceGap, d.offlinePieceGap, 30...3600)
     offlinePieceMax = number(.offlinePieceMax, d.offlinePieceMax, 60...7200)
     offlineReadChunk = number(.offlineReadChunk, d.offlineReadChunk, 60...14400)
+    offlineTailAwayHours = number(.offlineTailAwayHours, d.offlineTailAwayHours, 1...168)
+    offlineReadRetries = number(.offlineReadRetries, d.offlineReadRetries, 1...50)
     offlineMinSpeech = number(.offlineMinSpeech, d.offlineMinSpeech, 0...60)
     offlineSpeechConfidence = number(
       .offlineSpeechConfidence, d.offlineSpeechConfidence, 0.1...0.95)
@@ -419,6 +432,8 @@ public struct Configuration: Codable, Equatable, Sendable {
     try c.encode(offlinePieceGap, forKey: .offlinePieceGap)
     try c.encode(offlinePieceMax, forKey: .offlinePieceMax)
     try c.encode(offlineReadChunk, forKey: .offlineReadChunk)
+    try c.encode(offlineTailAwayHours, forKey: .offlineTailAwayHours)
+    try c.encode(offlineReadRetries, forKey: .offlineReadRetries)
     try c.encode(offlineMinSpeech, forKey: .offlineMinSpeech)
     try c.encode(offlineSpeechConfidence, forKey: .offlineSpeechConfidence)
     try c.encode(offlineSpeechless.rawValue, forKey: .offlineSpeechless)
@@ -473,6 +488,7 @@ public struct Configuration: Codable, Equatable, Sendable {
       offlineReadChunk, offlineMinSpeech, offlineSpeechConfidence, offlineSpeechless,
       offlineSpeechlessDays
     case livePieceSeconds, liveFlushEvery, helloRetryMax, pendingAudioHours
+    case offlineTailAwayHours, offlineReadRetries
     case probeTimeout, searchPatience, linkPatience, storageStopQuiet
   }
 }

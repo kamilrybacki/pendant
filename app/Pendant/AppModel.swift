@@ -506,7 +506,7 @@ final class AppModel {
     notifier.onRecord = { [weak self] in self?.setPaused(false) }
     capture.onSubmissionsChanged = { [weak self] in self?.transcripts.poke() }
     capture.onConversationClosed = { [weak self] in self?.offline.startUploads() }
-    // A pendant that goes ends the reads it would have made: a kept tail is cut now.
+    // A pendant that goes starts the wait of a kept tail for its return (`releaseTail`).
     capture.onDeviceReadyChanged = { [weak self] ready in if !ready { self?.offline.poke() } }
     capture.piecesWaiting = { [weak self] id in self?.offline.hasPieces(of: id) ?? false }
     capture.live.onClosed = { [weak self] header, frames in

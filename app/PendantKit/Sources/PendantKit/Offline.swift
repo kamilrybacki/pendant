@@ -308,15 +308,17 @@ public enum OfflinePlan {
     return out
   }
 
-  /// Whether the tail of a read kept for the next one may keep waiting: only while that read is
-  /// about to happen, with the policy to send, a server that takes the memory's audio, the
-  /// pendant connected, and its memory holding more or not known yet (`memoryHasMore` nil).
-  /// Otherwise the tail is cut into pieces now: while it waits, the last piece before it waits
-  /// too, holding its conversation open.
+  /// Whether the tail of a read kept for the next one may keep waiting for that read: with the
+  /// policy to send, a server that takes the memory's audio, and the pendant's memory holding
+  /// more or not known yet (`memoryHasMore` nil). A pendant away is no reason to stop: its
+  /// memory keeps the tail's continuation until it comes back. One away for `awayLimit`
+  /// seconds or more (`offlineTailAwayHours`) is: the tail is cut into pieces then, so the last
+  /// piece before it, waiting with it, does not wait forever. `awayFor` is nil while connected.
   public static func tailWaits(
-    policy: OfflinePolicy, serverTakesOffline: Bool, pendantReady: Bool, memoryHasMore: Bool?
+    policy: OfflinePolicy, serverTakesOffline: Bool, awayFor: Double?, awayLimit: Double,
+    memoryHasMore: Bool?
   ) -> Bool {
-    policy == .send && serverTakesOffline && pendantReady && memoryHasMore != false
+    policy == .send && serverTakesOffline && (awayFor ?? 0) < awayLimit && memoryHasMore != false
   }
 
   /// The conversation of each piece, in order: the conversation the disconnection cut when the
