@@ -308,7 +308,9 @@ public struct OfflineManifest: Codable, Equatable, Sendable {
   }
 
   /// The upload's view of the conversations: the log's (`ConversationLog.targets`), with the
-  /// submissions this manifest keeps, which win, and the conversations only it still knows.
+  /// submissions this manifest keeps, which win, and the conversations only it still knows. The
+  /// conversation of the tail kept for the next read is still going: more of it comes with that
+  /// read, so its last piece waits instead of closing it, and the tail does not reopen it.
   public func targets(_ log: [UUID: PieceTarget]) -> [UUID: PieceTarget] {
     var out = log
     for link in links {
@@ -316,6 +318,11 @@ public struct OfflineManifest: Codable, Equatable, Sendable {
       out[link.conversation] = PieceTarget(
         submission: link.submission?.id ?? known?.submission, streams: known?.streams ?? false,
         going: known?.going ?? false)
+    }
+    if let c = carry?.conversation {
+      let known = out[c]
+      out[c] = PieceTarget(
+        submission: known?.submission, streams: known?.streams ?? false, going: true)
     }
     return out
   }

@@ -180,6 +180,25 @@ private func packet(_ seq: UInt64, _ seconds: Double) -> StoredPacket {
     #expect(m.link(c) == nil)
   }
 
+  @Test func holdsTheLastPieceOfAConversationThatGoesOnInTheNextRead() {
+    let c = UUID()
+    var m = OfflineManifest()
+    m.pieces = [piece(c, 0, origin: .offline), piece(c, 5, origin: .offline)]
+    // The read ended with a tail cut from the last piece for length: it waits for the next.
+    m.carry = OfflineManifest.Carry(from: 900, file: "carry.bin", conversation: c)
+    let first = PieceQueue.next(m.pieces, targets: m.targets([:]), serverPieces: true)
+    #expect(first == PieceUpload(piece: m.pieces[0].id, continues: nil, more: true))
+    m.pieces.removeFirst()
+    // The last one waits for the tail instead of closing the conversation.
+    #expect(PieceQueue.next(m.pieces, targets: m.targets([:]), serverPieces: true) == nil)
+    // The next read made a piece of the tail: the held one goes on, the tail's closes it.
+    m.carry = nil
+    m.pieces.append(piece(c, 10, origin: .offline))
+    #expect(PieceQueue.next(m.pieces, targets: m.targets([:]), serverPieces: true)?.more == true)
+    m.pieces.removeFirst()
+    #expect(PieceQueue.next(m.pieces, targets: m.targets([:]), serverPieces: true)?.more == false)
+  }
+
   @Test func refusesOnlyWhatTheServerWouldRefuseAgain() {
     #expect(PieceAnswer(status: 201) == .accepted && PieceAnswer(status: 200) == .accepted)
     #expect(PieceAnswer(status: 409) == .busy)
