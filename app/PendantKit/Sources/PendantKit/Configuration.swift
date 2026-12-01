@@ -168,6 +168,9 @@ public struct Configuration: Codable, Equatable, Sendable {
   /// Seconds connecting to a pendant that does not get ready before the first launch says it
   /// can't connect; the connection goes on underneath.
   public var linkPatience: Double
+  /// Seconds without data after a stopped memory read before the app takes it as ended: the
+  /// firmware sends no end for a stop, and packets already queued still arrive.
+  public var storageStopQuiet: Double
   /// Light, dark, or as the phone.
   public var appearance: AppAppearance
   /// The display surface of the theme.
@@ -230,6 +233,7 @@ public struct Configuration: Codable, Equatable, Sendable {
     probeTimeout = 10
     searchPatience = 30
     linkPatience = 20
+    storageStopQuiet = 2
     pendantName = "Omi"
     appearance = .system
     displayStyle = .graphite
@@ -329,6 +333,7 @@ public struct Configuration: Codable, Equatable, Sendable {
     probeTimeout = number(.probeTimeout, d.probeTimeout, 3...60)
     searchPatience = number(.searchPatience, d.searchPatience, 10...300)
     linkPatience = number(.linkPatience, d.linkPatience, 5...300)
+    storageStopQuiet = number(.storageStopQuiet, d.storageStopQuiet, 0.5...30)
     let name: String = value(.pendantName, d.pendantName)
     let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
     pendantName = trimmed.isEmpty ? d.pendantName : String(trimmed.prefix(32))
@@ -389,6 +394,7 @@ public struct Configuration: Codable, Equatable, Sendable {
     try c.encode(probeTimeout, forKey: .probeTimeout)
     try c.encode(searchPatience, forKey: .searchPatience)
     try c.encode(linkPatience, forKey: .linkPatience)
+    try c.encode(storageStopQuiet, forKey: .storageStopQuiet)
     try c.encode(pendantName, forKey: .pendantName)
     try c.encode(appearance.rawValue, forKey: .appearance)
     try c.encode(displayStyle.rawValue, forKey: .displayStyle)
@@ -409,6 +415,6 @@ public struct Configuration: Codable, Equatable, Sendable {
     case transcripts, transcriptCheckFirst, transcriptCheckMax, transcriptGiveUp, deleteWaitMax
     case offlineDropPaused, offlineReadWhileRecording, offlinePieceGap, offlinePieceMax,
       offlineReadChunk, offlineMinSpeech, offlineSpeechConfidence
-    case probeTimeout, searchPatience, linkPatience
+    case probeTimeout, searchPatience, linkPatience, storageStopQuiet
   }
 }

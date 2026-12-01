@@ -155,7 +155,7 @@ per packet, so tens of hours of speech before overwriting.
 | Read | `0x11` + `start_seq` (u64) + `count` (u32, optional) | Start, streamed data, end with `next_seq`. `start_seq` must lie between the read and write pointers, else ack `10` (out of range) and nothing else. During the read the firmware moves its read pointer past what it delivered, every 2 s (`storage.c:125-135`): sent is gone |
 | Advance | `0x12` + `new_read_seq` (u64) | Moves the read pointer forward only (`sd_card.c:646-667`): does not delete, makes overwritable |
 | Clear | `0x13` | Resets the ring |
-| Stop | `0x03` | Stops a read |
+| Stop | `0x03` | Stops a read. Acknowledged at once, with no end of the read: packets already queued still arrive, so the app ends it after `storageStopQuiet` (2 s) without data |
 
 All numbers are big-endian, responses arrive on `30295781` (`storage.c`).
 
