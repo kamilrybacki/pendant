@@ -761,6 +761,20 @@ final class OfflineSync {
       reject(piece, String(localized: "Its audio is no longer on the phone."))
       return true
     }
+    // What it carries is on disk before it leaves: if the answer is lost, the same key goes
+    // again with the same metadata, and a deletion knows to ask about it.
+    if piece.sent == nil {
+      let sent = Piece.Sent(continues: decision.continues, more: decision.more)
+      guard
+        commit({ m in
+          if let i = m.pieces.firstIndex(where: { $0.id == piece.id }) { m.pieces[i].sent = sent }
+        })
+      else {
+        problem = String(localized: "The phone can’t save its list of pieces.")
+        retryLater()
+        return false
+      }
+    }
     let boundary = "pendant-\(piece.id.uuidString)"
     var request = credentials.get(url, timeout: Self.timeout)
     request.httpMethod = "POST"
@@ -961,6 +975,8 @@ final class OfflineSync {
     guard let i = manifest.pieces.firstIndex(where: { $0.id == piece.id }) else { return }
     manifest.pieces[i].state = .rejected
     manifest.pieces[i].lastError = reason
+    // A refused key is free again: sent again, it carries what is right then.
+    manifest.pieces[i].sent = nil
     log.record("offlineRejected", "\(piece.key), \(reason)")
     save()
     if let id = piece.conversation, manifest.removal(id) == .deleteWhenSent,
@@ -995,6 +1011,35 @@ final class OfflineSync {
     if let flight = inFlight, flight.conversation == id { _ = await flight.task.value }
     return true
   }
+
+  /// What the server has of a conversation whose submission the phone never got.
+  enum Asked {
+    /// The server named its submission.
+    case named(Submission)
+    /// Nothing of it is there: no piece was ever sent, or the one sent was refused.
+    case nothing
+    /// The server could not be asked.
+    case unknown
+  }
+
+  /// Finds out whether the server has a conversation the phone has no submission for: a piece
+  /// of it that was sent and got no answer the app acted on goes again with the same key, and
+  /// the server answers as the first time (docs/PROTOCOL.md, `offline`).
+  func ask(_ id: UUID) async -> Asked {
+    if let named = submission(of: id) { return .named(named) }
+    guard let piece = manifest.attempted(id), let sent = piece.sent else { return .nothing }
+    log.record("offlineAsk", "\(piece.key), before deleting its conversation")
+    _ = await upload(
+      piece, PieceUpload(piece: piece.id, continues: sent.continues, more: sent.more))
+    if let named = submission(of: id) { return .named(named) }
+    if manifest.pieces.first(where: { $0.id == piece.id })?.state == .rejected {
+      return manifest.attempted(id) == nil ? .nothing : await ask(id)
+    }
+    return .unknown
+  }
+
+  /// Whether a piece of a conversation was sent and its answer never came.
+  func wasSent(_ id: UUID) -> Bool { manifest.attempted(id) != nil }
 
   /// The submission the manifest knows for a conversation.
   func submission(of id: UUID) -> Submission? {

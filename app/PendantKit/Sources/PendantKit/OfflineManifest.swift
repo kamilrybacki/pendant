@@ -24,6 +24,19 @@ public struct OfflineManifest: Codable, Equatable, Sendable {
       case speechless
     }
 
+    /// What a piece carried the first time it was sent: every later send of its key carries the
+    /// same, since the server refuses a key it knows with other metadata, and a send whose
+    /// answer was lost may have reached it.
+    public struct Sent: Codable, Equatable, Sendable {
+      public let continues: String?
+      public let more: Bool?
+
+      public init(continues: String?, more: Bool?) {
+        self.continues = continues
+        self.more = more
+      }
+    }
+
     /// A run of audio: when it starts and how many frames it has.
     public struct Span: Codable, Equatable, Sendable {
       public let at: Date
@@ -62,6 +75,8 @@ public struct OfflineManifest: Codable, Equatable, Sendable {
     public var lastError: String?
     /// When it was held without speech, to delete it when its days are over.
     public var keptAt: Date?
+    /// What it carried when it was first sent, nil before: it may be on the server.
+    public var sent: Sent?
 
     public init(
       id: UUID, key: String, seqFirst: UInt64, seqLast: UInt64, startedAt: Date, endedAt: Date,
@@ -109,6 +124,7 @@ public struct OfflineManifest: Codable, Equatable, Sendable {
       attempts = try c.decodeIfPresent(Int.self, forKey: .attempts) ?? 0
       lastError = try c.decodeIfPresent(String.self, forKey: .lastError)
       keptAt = try c.decodeIfPresent(Date.self, forKey: .keptAt)
+      sent = try c.decodeIfPresent(Sent.self, forKey: .sent)
     }
   }
 
@@ -270,6 +286,13 @@ public struct OfflineManifest: Codable, Equatable, Sendable {
       !named.contains(name)
         && (name.hasSuffix(".ogg") || (name.hasPrefix("carry-") && name.hasSuffix(".bin")))
     }
+  }
+
+  /// The first piece of a conversation that was sent and got no answer the app acted on: the
+  /// server may have it, and sending it again with the same key says (`200` with the same
+  /// answer as then).
+  public func attempted(_ conversation: UUID) -> Piece? {
+    pieces.first { $0.conversation == conversation && $0.sent != nil }
   }
 
   /// Whether a conversation was deleted everywhere: its pieces are refused.

@@ -1532,6 +1532,16 @@
         }
       }
     },
+    "I didn’t delete it. I couldn’t ask the server whether part of it already arrived. Try again later." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non l’ho eliminata. Non sono riuscito a chiedere al server se una parte era già arrivata. Riprova più tardi."
+          }
+        }
+      }
+    },
     "I didn’t delete it. The phone can’t save its list of pieces. Try again later." : {
       "localizations" : {
         "it" : {

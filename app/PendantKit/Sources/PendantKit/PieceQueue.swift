@@ -119,6 +119,10 @@ public enum PieceQueue {
       {
         continue
       }
+      // Sent before with no answer acted on: the same key carries the same again.
+      if let sent = piece.sent {
+        return PieceUpload(piece: piece.id, continues: sent.continues, more: sent.more)
+      }
       let target = piece.conversation.flatMap { targets[$0] }
       let streams = target?.streams ?? false
       let speaksPieces = !streams && (serverPieces || piece.origin == .live)

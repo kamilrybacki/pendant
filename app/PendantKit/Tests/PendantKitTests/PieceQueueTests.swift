@@ -159,6 +159,23 @@ private func packet(_ seq: UInt64, _ seconds: Double) -> StoredPacket {
         == PieceUpload(piece: queue[1].id, continues: "s", more: false))
   }
 
+  @Test func sendsAKeyAgainWithWhatItFirstCarried() {
+    let c = UUID()
+    var first = piece(c, 0)
+    // Sent while the conversation was going, the answer lost; the conversation then ended.
+    first.sent = OfflineManifest.Piece.Sent(continues: nil, more: true)
+    let ended = [c: PieceTarget(submission: nil, streams: false, going: false)]
+    #expect(
+      PieceQueue.next([first], targets: ended, serverPieces: true)
+        == PieceUpload(piece: first.id, continues: nil, more: true))
+    // It is the piece to ask before deleting the conversation; one never sent is not.
+    var m = OfflineManifest()
+    m.pieces = [piece(c, 1), first]
+    #expect(m.attempted(c)?.id == first.id && m.attempted(UUID()) == nil)
+    let back = try? JSONDecoder().decode(OfflineManifest.self, from: JSONEncoder().encode(m))
+    #expect(back?.pieces[1].sent == first.sent && back?.pieces[0].sent == nil)
+  }
+
   @Test func skipsPiecesThatAreNotToSend() {
     let c = UUID()
     let queue = [piece(c, 0, state: .speechless), piece(c, 1, state: .asking), piece(c, 2)]

@@ -634,9 +634,11 @@ final class AppModel {
     return demo == nil && (c.travelsInPieces || c.isOffline) && offline.hasPieces(of: c.id)
   }
 
-  /// Whether the server named a submission for the conversation: something of it is there.
+  /// Whether something of the conversation may be on the server: it has a submission, or a
+  /// piece of it was sent and its answer never came.
   func reachedServer(_ c: Conversation) -> Bool {
-    c.submission != nil || (demo == nil && offline.submission(of: c.id) != nil)
+    c.submission != nil
+      || (demo == nil && (offline.submission(of: c.id) != nil || offline.wasSent(c.id)))
   }
 
   /// Deletes a closed conversation: on the server too when `onServer`, then from this phone.
@@ -671,13 +673,28 @@ final class AppModel {
       return String(
         localized: "I didn’t delete it. The phone can’t save its list of pieces. Try again later.")
     }
-    guard let op = capture.conversations.conversation(id)?.submission ?? offline.submission(of: id)
-    else {
-      // Nothing of it reached the server: its pieces here are all there is.
-      offline.deleted(id)
-      capture.removeConversation(id)
-      return nil
+    var known = capture.conversations.conversation(id)?.submission ?? offline.submission(of: id)
+    if known == nil {
+      // No submission does not mean nothing reached the server: a piece sent whose answer was
+      // lost may be there. Sending it again with its key says.
+      switch await offline.ask(id) {
+      case .named(let named):
+        known = named
+      case .nothing:
+        // Nothing of it reached the server: its pieces here are all there is.
+        offline.deleted(id)
+        capture.removeConversation(id)
+        return nil
+      case .unknown:
+        log.record("deleteFailed", "\(id.uuidString): the server could not be asked")
+        if background { offline.deleteWhenSent(id) } else { offline.deletionFailed(id) }
+        return String(
+          localized:
+            "I didn’t delete it. I couldn’t ask the server whether part of it already arrived. Try again later."
+        )
+      }
     }
+    guard let op = known else { return nil }
     let failed: String
     switch await transcripts.delete(op) {
     case .deleted:
