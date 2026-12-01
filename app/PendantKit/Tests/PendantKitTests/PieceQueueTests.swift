@@ -176,6 +176,17 @@ private func packet(_ seq: UInt64, _ seconds: Double) -> StoredPacket {
     #expect(back?.pieces[1].sent == first.sent && back?.pieces[0].sent == nil)
   }
 
+  @Test func toleratesTwoPiecesWithOneId() {
+    let c = UUID()
+    let one = piece(c, 0, state: .rejected)
+    var twin = piece(c, 1)
+    twin = OfflineManifest.Piece(
+      id: one.id, key: twin.key, seqFirst: 0, seqLast: 0, startedAt: twin.startedAt,
+      endedAt: twin.endedAt, seconds: 60, spans: twin.spans, conversation: c, state: .pending)
+    let other = piece(UUID(), 2)
+    #expect(PieceQueue.next([one, twin, other], targets: [:], serverPieces: true) != nil)
+  }
+
   @Test func skipsPiecesThatAreNotToSend() {
     let c = UUID()
     let queue = [piece(c, 0, state: .speechless), piece(c, 1, state: .asking), piece(c, 2)]

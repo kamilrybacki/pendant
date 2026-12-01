@@ -112,7 +112,9 @@ public enum PieceQueue {
       else { continue }
       refusedAt[c] = i
     }
-    let position = Dictionary(uniqueKeysWithValues: pieces.enumerated().map { ($1.id, $0) })
+    // State on disk never crashes the app: two pieces with one id keep the first's place.
+    let position = Dictionary(
+      pieces.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
     for (i, piece) in queue.enumerated() {
       if let c = piece.conversation, let refused = refusedAt[c],
         let at = position[piece.id], refused < at
