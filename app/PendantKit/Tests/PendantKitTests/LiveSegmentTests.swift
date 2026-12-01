@@ -81,26 +81,27 @@ private func frames(from seconds: Double, count: Int) -> [TimedFrame] {
   }
 
   @Test func neverReusesAKeyWhenAConversationResumes() {
-    let c = UUID()
-    let h0 = LiveCounter(conversation: c).next(for: c)
+    let a = UUID()
+    let b = UUID()
+    var m = OfflineManifest()
+    let h0 = m.nextSegment(of: a)
     #expect(h0.index == 0 && h0.seqFirst == 0)
-    // The index is taken when the segment opens, the frames when it closes.
-    var counter = LiveCounter.opened(h0)
-    counter = counter.closed(h0, frames: 3000)
-    let h1 = counter.next(for: c)
+    // Opened and not kept yet: the next one of this launch goes after it.
+    #expect(m.nextSegment(of: a, after: h0, frames: 3000).index == 1)
+    #expect(m.nextSegment(of: a, after: h0, frames: 3000).seqFirst == 3000)
+    m.used(h0, frames: 3000, end: t0.addingTimeInterval(60), at: t0)
+    let h1 = m.nextSegment(of: a)
     #expect(h1.index == 1 && h1.seqFirst == 3000)
-    // A segment that opened and was never closed (the app died) leaves its index taken; the
-    // recovery of its file brings the frames.
-    counter = LiveCounter.opened(h1)
-    #expect(counter.next(for: c).index == 2)
-    counter = counter.closed(h1, frames: 400)
-    #expect(counter.next(for: c).seqFirst == 3400)
-    // A closing never moves the counter back.
-    #expect(counter.closed(h0, frames: 10) == counter)
-    // Another conversation starts from the start.
-    let other = counter.next(for: UUID())
-    #expect(other.index == 0 && other.seqFirst == 0)
+    // A segment of another conversation, recovered at launch, moves only that one.
+    let old = LiveSegment.Header(piece: UUID(), conversation: b, index: 4, seqFirst: 800)
+    m.used(old, frames: 10, end: nil, at: t0)
+    #expect(m.nextSegment(of: a).index == 1 && m.nextSegment(of: b).index == 5)
+    // An older segment of the same conversation never moves it back.
+    m.used(h0, frames: 10, end: t0, at: t0)
+    let again = m.nextSegment(of: a)
+    #expect(again.index == 1 && again.seqFirst == 3000)
+    #expect(m.link(a)?.lastEnd == t0.addingTimeInterval(60))
     #expect(
-      LiveSegment.key(device: "PENDANT", header: h1) == "PENDANT:live:\(c.uuidString):1")
+      LiveSegment.key(device: "PENDANT", header: h1) == "PENDANT:live:\(a.uuidString):1")
   }
 }

@@ -128,6 +128,37 @@ public struct OfflineManifest: Codable, Equatable, Sendable {
     }
   }
 
+  /// What the queue knows of a conversation that has, or had, pieces on the phone: its
+  /// submission once the server named it, and where its next live piece starts. Kept here,
+  /// saved with the pieces themselves, so neither depends on the conversation log, which can be
+  /// set aside on its own: a piece never loses its conversation's submission, and a key is
+  /// never used twice.
+  public struct Link: Codable, Equatable, Sendable {
+    public let conversation: UUID
+    /// The submission the server named for the conversation's first piece.
+    public var submission: Submission?
+    /// The index of the conversation's next live piece.
+    public var nextIndex: Int
+    /// The count of the first frame of the conversation's next live piece.
+    public var nextFrame: UInt64
+    /// Where the conversation's last live piece ended: the next one never starts before.
+    public var lastEnd: Date?
+    /// When it last changed, to forget it once nothing of it is left.
+    public var updated: Date
+
+    public init(
+      conversation: UUID, submission: Submission? = nil, nextIndex: Int = 0,
+      nextFrame: UInt64 = 0, lastEnd: Date? = nil, updated: Date
+    ) {
+      self.conversation = conversation
+      self.submission = submission
+      self.nextIndex = nextIndex
+      self.nextFrame = nextFrame
+      self.lastEnd = lastEnd
+      self.updated = updated
+    }
+  }
+
   /// A conversation the user deleted or removed from the phone: none of its pieces is kept or
   /// sent afterwards, also one read later from the pendant's memory.
   public struct Removed: Codable, Equatable, Sendable {
@@ -156,6 +187,8 @@ public struct OfflineManifest: Codable, Equatable, Sendable {
   public var speechlessSeconds: Double = 0
   /// The conversations deleted or removed from the phone in the last days.
   public var removed: [Removed] = []
+  /// The conversations of the pieces, by id.
+  public var links: [Link] = []
   /// Audio dropped because what waited on the phone passed its bound, in total, and the last
   /// time.
   public var droppedSeconds: Double = 0
@@ -178,6 +211,7 @@ public struct OfflineManifest: Codable, Equatable, Sendable {
     deletedSeconds = try c.decodeIfPresent(Double.self, forKey: .deletedSeconds) ?? 0
     speechlessSeconds = try c.decodeIfPresent(Double.self, forKey: .speechlessSeconds) ?? 0
     removed = try c.decodeIfPresent([Removed].self, forKey: .removed) ?? []
+    links = try c.decodeIfPresent([Link].self, forKey: .links) ?? []
     droppedSeconds = try c.decodeIfPresent(Double.self, forKey: .droppedSeconds) ?? 0
     lastDropped = try c.decodeIfPresent(Date.self, forKey: .lastDropped)
     nameConversations()
@@ -213,9 +247,76 @@ public struct OfflineManifest: Codable, Equatable, Sendable {
     return gone
   }
 
-  /// Forgets the removed conversations older than `removedDays`.
+  /// Forgets the removed conversations older than `removedDays`, and the links not touched for
+  /// as long whose conversation has no piece left.
   public mutating func pruneRemoved(now: Date) {
     let limit = now.addingTimeInterval(-Double(Self.removedDays) * 86400)
     removed.removeAll { $0.at < limit }
+    let waiting = Set(pieces.compactMap(\.conversation))
+    links.removeAll { $0.updated < limit && !waiting.contains($0.conversation) }
+  }
+
+  /// The link of a conversation.
+  public func link(_ conversation: UUID) -> Link? {
+    links.first { $0.conversation == conversation }
+  }
+
+  private mutating func update(_ conversation: UUID, at date: Date, _ change: (inout Link) -> Void)
+  {
+    if let i = links.firstIndex(where: { $0.conversation == conversation }) {
+      change(&links[i])
+      links[i].updated = date
+    } else {
+      var new = Link(conversation: conversation, updated: date)
+      change(&new)
+      links.append(new)
+    }
+  }
+
+  /// The server named the submission of a conversation: the first name stays, since a later
+  /// piece it could not fold made a conversation of its own.
+  public mutating func named(_ conversation: UUID, _ submission: Submission, at date: Date) {
+    update(conversation, at: date) { if $0.submission == nil { $0.submission = submission } }
+  }
+
+  /// A segment of a live conversation became a piece, or was opened: the next one starts after
+  /// it, never before.
+  public mutating func used(_ header: LiveSegment.Header, frames: Int, end: Date?, at date: Date) {
+    update(header.conversation, at: date) { link in
+      link.nextIndex = max(link.nextIndex, header.index + 1)
+      link.nextFrame = max(link.nextFrame, header.seqFirst + UInt64(frames))
+      if let end { link.lastEnd = max(link.lastEnd ?? end, end) }
+    }
+  }
+
+  /// The header of the next segment of a live conversation: after every piece the manifest
+  /// knows of it, and after `opened` with its `frames`, a segment of it this launch opened and
+  /// has not kept yet.
+  public func nextSegment(
+    of conversation: UUID, after opened: LiveSegment.Header? = nil, frames: Int = 0,
+    piece: UUID = UUID()
+  ) -> LiveSegment.Header {
+    let link = link(conversation)
+    var index = link?.nextIndex ?? 0
+    var frame = link?.nextFrame ?? 0
+    if let opened, opened.conversation == conversation {
+      index = max(index, opened.index + 1)
+      frame = max(frame, opened.seqFirst + UInt64(frames))
+    }
+    return LiveSegment.Header(
+      piece: piece, conversation: conversation, index: index, seqFirst: frame)
+  }
+
+  /// The upload's view of the conversations: the log's (`ConversationLog.targets`), with the
+  /// submissions this manifest keeps, which win, and the conversations only it still knows.
+  public func targets(_ log: [UUID: PieceTarget]) -> [UUID: PieceTarget] {
+    var out = log
+    for link in links {
+      let known = out[link.conversation]
+      out[link.conversation] = PieceTarget(
+        submission: link.submission?.id ?? known?.submission, streams: known?.streams ?? false,
+        going: known?.going ?? false)
+    }
+    return out
   }
 }

@@ -4322,6 +4322,16 @@
         }
       }
     },
+    "The phone can’t save its list of pieces." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il telefono non riesce a salvare l’elenco dei pezzi."
+          }
+        }
+      }
+    },
     "The phone heard no speech in these pieces, so it didn’t send them. They stay here for %lld days." : {
       "localizations" : {
         "it" : {

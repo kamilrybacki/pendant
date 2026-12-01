@@ -280,6 +280,16 @@ has a safe one; a file that is there but cannot be read is moved aside under a d
 recorded in the log with the decoding error, and the audio files it names stay on the phone
 (`SavedFile`, `OfflineManifest`).
 
+No copy that may be the only one goes before the manifest that names what replaces it is on
+disk: a read's file, its old tail and the pendant's memory wait for the save of its pieces; a
+segment file waits for the save of its piece; a piece's audio waits for the save without it. A
+save that fails leaves the manifest in memory as it is on disk, and the work is tried again. A
+confirmed piece writes the manifest first (without the piece, with its conversation's
+submission), then the conversation log, then removes its audio: a launch that died in between
+takes the submission back from the manifest and sweeps the audio no manifest names. The
+manifest keeps, per conversation, its submission and where its next live piece starts, so
+neither depends on the conversation log, which can be set aside on its own.
+
 A streamed conversation has no per-piece confirmation: a Nexus crash loses at most the last
 30 s, as with the Omi app. A conversation in pieces has one: a piece leaves the phone only once
 confirmed, with its real time, so a network that drops loses nothing and splits nothing.

@@ -78,8 +78,6 @@ final class OfflineSync {
   /// Wakes the queue when a held piece's conversation stops going, and after a failure.
   private var wakeTask: Task<Void, Never>?
   private var retryTask: Task<Void, Never>?
-  /// Where the last live piece of each conversation ended: the next one never starts before.
-  private var liveEnds: [UUID: Date] = [:]
   /// Uploads failed in a row: each waits longer before the next try.
   private var failures = 0
   /// A read is being cut into pieces and checked for speech, off the main thread.
@@ -118,8 +116,43 @@ final class OfflineSync {
           + aside.lastPathComponent)
     }
     manifest = saved
+    sweep()
     link.onStorageData = { [weak self] bytes in self?.received(bytes) }
     link.onStorageReadEnd = { [weak self] complete in self?.readEnded(complete: complete) }
+  }
+
+  /// Removes the audio files and kept tails the manifest does not name: written by a launch that
+  /// died before the manifest that would name them was saved (their audio is still in the read
+  /// file or the segment it came from), or left after a confirmed piece's manifest was saved.
+  private func sweep() {
+    let named =
+      Set(manifest.pieces.map { "\($0.id.uuidString).ogg" })
+      .union(manifest.carry.map { [$0.file] } ?? [])
+    let files: [URL]
+    do {
+      files = try FileManager.default.contentsOfDirectory(
+        at: Self.directory, includingPropertiesForKeys: nil)
+    } catch {
+      log.record("offlineSweepFailed", error.localizedDescription)
+      return
+    }
+    for url in files where !named.contains(url.lastPathComponent) {
+      let name = url.lastPathComponent
+      guard name.hasSuffix(".ogg") || (name.hasPrefix("carry-") && name.hasSuffix(".bin")) else {
+        continue
+      }
+      if let error = Self.removeFile(url) {
+        log.record("offlineSweepFailed", "\(name): \(error)")
+      } else {
+        log.record("offlineSwept", name)
+      }
+    }
+  }
+
+  /// The submissions the manifest knows, by conversation: the log takes back one it lost when
+  /// the app died between the two saves of a confirmed piece.
+  var namedSubmissions: [(conversation: UUID, submission: Submission)] {
+    manifest.links.compactMap { link in link.submission.map { (link.conversation, $0) } }
   }
 
   /// Whether the server takes offline audio.
@@ -155,14 +188,13 @@ final class OfflineSync {
   func decide(_ id: UUID, send: Bool) {
     guard let i = manifest.pieces.firstIndex(where: { $0.id == id }) else { return }
     if send {
-      manifest.pieces[i].state = .pending
-      save()
+      commit { $0.pieces[i].state = .pending }
       startUploads()
     } else {
-      if manifest.pieces[i].state == .speechless {
-        manifest.speechlessSeconds += manifest.pieces[i].seconds
+      let piece = manifest.pieces[i]
+      delete(piece, reason: "deleted by the user") {
+        if piece.state == .speechless { $0.speechlessSeconds += piece.seconds }
       }
-      delete(manifest.pieces[i], reason: "deleted by the user")
     }
   }
 
@@ -174,9 +206,12 @@ final class OfflineSync {
     let over = Set(PieceQueue.overflow(manifest.pieces, limit: limit))
     guard !over.isEmpty else { return }
     for piece in manifest.pieces where over.contains(piece.id) {
-      manifest.droppedSeconds += piece.seconds
-      manifest.lastDropped = Date()
-      delete(piece, reason: "past \(Int(capture.config.pendingAudioHours)) h waiting on the phone")
+      delete(
+        piece, reason: "past \(Int(capture.config.pendingAudioHours)) h waiting on the phone"
+      ) {
+        $0.droppedSeconds += piece.seconds
+        $0.lastDropped = Date()
+      }
     }
   }
 
@@ -186,8 +221,9 @@ final class OfflineSync {
     let limit = Date().addingTimeInterval(-days * 86400)
     for piece in manifest.pieces
     where piece.state == .speechless && (piece.keptAt ?? .distantPast) < limit {
-      manifest.speechlessSeconds += piece.seconds
-      delete(piece, reason: "no speech, kept \(Int(days)) days")
+      delete(piece, reason: "no speech, kept \(Int(days)) days") {
+        $0.speechlessSeconds += piece.seconds
+      }
     }
   }
 
@@ -236,15 +272,24 @@ final class OfflineSync {
       log.record("offlineReadFailed", "cannot create \(path)")
       return
     }
+    // The read in progress is on disk before any byte of it: the pendant frees what it sends,
+    // and a launch that dies mid-read finds the bytes of the read file only through it.
+    guard
+      commit({
+        $0.cursor = start
+        $0.readingFrom = start
+      })
+    else {
+      try? file.close()
+      log.record("offlineReadFailed", "the manifest could not be saved: no read")
+      return
+    }
     readFile = file
     readStart = start
     readEnd = min(info.writeSeq, start + chunk)
     readBytes = 0
     if readFrom == nil { readFrom = start }
     lastWrite = info.writeSeq
-    manifest.cursor = start
-    manifest.readingFrom = start
-    save()
     activity = progress()
     log.record("offlineRead", "from \(start) to \(readEnd), memory to \(info.writeSeq)")
     link.readStorage(from: start, count: UInt32(readEnd - start))
@@ -397,55 +442,86 @@ final class OfflineSync {
     return (judged, tail, tailConversation)
   }
 
+  /// Keeps what a read gave: its pieces, its tail for the next read and the new cursor, in one
+  /// save of the manifest. Only once that save is on disk do the read file and the old tail go,
+  /// and does the pendant's memory move past what was read: until then they are the only copy.
+  /// A save that fails leaves everything as it was, and the read is cut again at the next look
+  /// (`recoverRead`).
   private func keep(
     _ judged: [Judged], parts: [Part], cursor: UInt64, advance: Bool, app: String
   ) {
-    for result in judged { store(result.pieces, app: app) }
-    enforceBound()
+    let before = manifest
     let oldCarry = manifest.carry
-    manifest.carry = nil
-    for (result, part) in zip(judged, parts) {
-      guard let tail = result.tail else { continue }
-      let tailData = Data(part.data.dropFirst(Int(tail - part.first) * StoredPackets.packetBytes))
-      // A new file each time: the old tail stays valid until the manifest names the new one.
-      let carry = Carry(
-        from: tail, file: "carry-\(UUID().uuidString).bin", conversation: result.tailConversation)
-      do {
-        try tailData.write(to: Self.carryURL(carry), options: .atomic)
-        manifest.carry = carry
-      } catch {
-        // Not kept for the next read: cut it into pieces now rather than lose it.
-        log.record("offlineSaveFailed", error.localizedDescription)
-        store(
-          Self.judge(
-            Part(
-              data: tailData, first: tail, holdTail: false, carried: result.tailConversation),
-            capture.away, capture.config, serverInfo.offlineMaxSeconds
-          ).pieces, app: "app \(Self.appState)")
+    var written: [URL] = []
+    var kept = true
+    do {
+      for result in judged { written += try store(result.pieces, app: app) }
+      manifest.carry = nil
+      for (result, part) in zip(judged, parts) {
+        guard let tail = result.tail else { continue }
+        let tailData = Data(
+          part.data.dropFirst(Int(tail - part.first) * StoredPackets.packetBytes))
+        // A new file each time: the old tail stays valid until the manifest names the new one.
+        let carry = Carry(
+          from: tail, file: "carry-\(UUID().uuidString).bin",
+          conversation: result.tailConversation)
+        do {
+          try tailData.write(to: Self.carryURL(carry), options: .atomic)
+          written.append(Self.carryURL(carry))
+          manifest.carry = carry
+        } catch {
+          // Not kept for the next read: cut it into pieces now rather than lose it.
+          log.record("offlineSaveFailed", "tail: \(error.localizedDescription)")
+          written += try store(
+            Self.judge(
+              Part(
+                data: tailData, first: tail, holdTail: false, carried: result.tailConversation),
+              capture.away, capture.config, serverInfo.offlineMaxSeconds
+            ).pieces, app: "app \(Self.appState)")
+        }
       }
+      manifest.cursor = cursor
+      manifest.readingFrom = nil
+      kept = save()
+    } catch {
+      log.record("offlineSaveFailed", "piece: \(error.localizedDescription)")
+      kept = false
     }
-    manifest.cursor = cursor
-    manifest.readingFrom = nil
-    save()
-    try? FileManager.default.removeItem(at: Self.readURL)
-    if let old = oldCarry { try? FileManager.default.removeItem(at: Self.carryURL(old)) }
     planning = false
     activity = .idle
+    guard kept else {
+      // The read file, the old tail and the pendant's memory are untouched: the files written
+      // for this try go, and the read is cut again from the read file at the next look.
+      manifest = before
+      for url in written { _ = Self.removeFile(url) }
+      log.record("offlineKeepFailed", "the read stays on the phone for the next try")
+      return
+    }
+    if let error = Self.removeFile(Self.readURL) {
+      log.record("offlineDeleteFailed", "read file: \(error)")
+    }
+    if let old = oldCarry, let error = Self.removeFile(Self.carryURL(old)) {
+      log.record("offlineDeleteFailed", "old tail: \(error)")
+    }
     // Everything read is now on the phone or judged: the memory may overwrite it. A cursor at
     // or behind the firmware's pointer has nothing to free, and the firmware would refuse it.
     if advance, link.ready, cursor > link.ringInfo?.readSeq ?? 0 { link.advanceStorage(to: cursor) }
+    enforceBound()
     startUploads()
     // Nothing to send (all silence or kept as the tail): the next read starts here.
     if uploadTask == nil { startReadIfDue() }
   }
 
-  /// Keeps the pieces that go to the server or to the user as Ogg files in the manifest, each
-  /// with its conversation, and deletes those recorded in pause and those of a conversation the
-  /// user removed. One without speech is sent unless the configuration holds it, and never held
-  /// when it fills a conversation (DECISIONS 2026-12-01, "Speech check on offline audio").
-  private func store(_ pieces: [JudgedPiece], app: String) {
+  /// Adds the pieces that go to the server or to the user to the manifest in memory, each with
+  /// its conversation, and their Ogg files to disk; counts those recorded in pause and those of
+  /// a conversation the user removed. One without speech is sent unless the configuration holds
+  /// it, and never held when it fills a conversation (DECISIONS 2026-12-01, "Speech check on
+  /// offline audio"). Throws when an Ogg file cannot be written: the caller keeps the read.
+  /// Returns the files written.
+  private func store(_ pieces: [JudgedPiece], app: String) throws -> [URL] {
     let config = capture.config
     let device = link.pendantID ?? "pendant"
+    var written: [URL] = []
     for judged in pieces {
       let p = judged.piece
       let speech = judged.speech
@@ -487,14 +563,12 @@ final class OfflineSync {
           conversation: judged.conversation, origin: .offline, continues: continuesID,
           state: hold ? .speechless : p.action == .ask ? .asking : .pending, attempts: 0,
           keptAt: hold ? Date() : nil)
-        do {
-          try OggOpus.file(frames: p.frames).write(to: audioURL(piece.id), options: .atomic)
-          manifest.pieces.append(piece)
-        } catch {
-          log.record("offlineSaveFailed", error.localizedDescription)
-        }
+        try OggOpus.file(frames: p.frames).write(to: audioURL(piece.id), options: .atomic)
+        written.append(audioURL(piece.id))
+        manifest.pieces.append(piece)
       }
     }
+    return written
   }
 
   // MARK: Uploading
@@ -521,7 +595,7 @@ final class OfflineSync {
   private func nextUpload() -> PieceUpload? {
     let going = Set(capture.going.keys)
     return PieceQueue.next(
-      manifest.pieces, targets: capture.conversations.targets(going: going),
+      manifest.pieces, targets: manifest.targets(capture.conversations.targets(going: going)),
       serverPieces: serverInfo.supports(.pieces))
   }
 
@@ -648,7 +722,10 @@ final class OfflineSync {
         retryLater()
         return false
       }
-      received(Self.answer(data), for: piece)
+      guard received(Self.answer(data), for: piece) else {
+        retryLater()
+        return false
+      }
       return true
     } catch {
       log.record("offlineUpload", "\(piece.key), \(error.localizedDescription)")
@@ -661,25 +738,45 @@ final class OfflineSync {
   }
 
   /// The server took a piece: its conversation takes its submission, or a conversation of the
-  /// memory is made of it (`ConversationLog.confirmed`, PendantKit, tested).
-  private func received(_ answer: (submission: Submission?, continued: Bool), for piece: Piece) {
+  /// memory is made of it (`ConversationLog.confirmed`, PendantKit, tested). False when the
+  /// manifest could not be saved: the piece stays, and goes again with the same key.
+  ///
+  /// The writes go in an order where every state between them is recoverable:
+  /// 1. The manifest, without the piece and with its conversation's submission, in one save. A
+  ///    death before it sends the piece again, and the server answers as the first time.
+  /// 2. The conversation log. A death before it leaves the log without the submission: the
+  ///    next launch takes it back from the manifest (`namedSubmissions`), and the next piece
+  ///    continues it anyway, since the queue reads the manifest's first.
+  /// 3. The audio file. A death before it leaves a file no manifest names: the next launch
+  ///    sweeps it.
+  private func received(
+    _ answer: (submission: Submission?, continued: Bool), for piece: Piece
+  ) -> Bool {
+    let saved = commit {
+      $0.pieces.removeAll { $0.id == piece.id }
+      if let c = piece.conversation, let submission = answer.submission {
+        $0.named(c, submission, at: Date())
+      }
+      $0.lastSync = Date()
+    }
+    guard saved else {
+      problem = String(localized: "The phone can’t save its list of pieces.")
+      return false
+    }
     failures = 0
-    let removed = manifest.isRemoved(piece.conversation)
-    manifest.pieces.removeAll { $0.id == piece.id }
-    manifest.lastSync = Date()
     problem = nil
+    // Removed while it was on its way: the user wants nothing more of that conversation here.
+    if manifest.isRemoved(piece.conversation) {
+      log.record("offlineSentRemoved", piece.key)
+    } else {
+      capture.confirmPiece(
+        piece, submission: answer.submission, continued: answer.continued,
+        delivered: piece.conversation.map { id in !hasPieces(of: id) } ?? true)
+    }
     if let error = Self.removeFile(audioURL(piece.id)) {
       log.record("offlineDeleteFailed", "\(piece.key), \(error)")
     }
-    save()
-    // Removed while it was on its way: the user wants nothing more of that conversation here.
-    guard !removed else {
-      log.record("offlineSentRemoved", piece.key)
-      return
-    }
-    capture.confirmPiece(
-      piece, submission: answer.submission, continued: answer.continued,
-      delivered: piece.conversation.map { id in !hasPieces(of: id) } ?? true)
+    return true
   }
 
   /// Keeps a closed segment of a live conversation as a piece in the queue, after the pieces
@@ -693,7 +790,7 @@ final class OfflineSync {
     if manifest.pieces.contains(where: { $0.id == header.piece }) { return true }
     guard
       let p = LiveSegment.piece(
-        header, frames: frames, notBefore: liveEnds[header.conversation])
+        header, frames: frames, notBefore: manifest.link(header.conversation)?.lastEnd)
     else { return true }
     let piece = Piece(
       id: header.piece, key: LiveSegment.key(device: link.pendantID ?? "pendant", header: header),
@@ -706,13 +803,28 @@ final class OfflineSync {
       log.record("offlineSaveFailed", "\(piece.key), \(error.localizedDescription)")
       return false
     }
-    manifest.pieces.append(piece)
-    liveEnds[header.conversation] = piece.endedAt
-    save()
+    // The piece and where the conversation's next one starts, in one save: a key is never
+    // used twice, and the segment file goes only once this is on disk.
+    let saved = commit {
+      $0.pieces.append(piece)
+      $0.used(header, frames: frames.count, end: piece.endedAt, at: Date())
+    }
+    guard saved else {
+      _ = Self.removeFile(audioURL(piece.id))
+      return false
+    }
     enforceBound()
     log.record("livePiece", "\(piece.key), \(String(format: "%.1f", piece.seconds)) s")
     startUploads()
     return true
+  }
+
+  /// The header of the next segment of a live conversation, after what the manifest knows of
+  /// it and after `opened`, a segment of it with `frames` frames this launch has not kept yet.
+  func nextSegment(
+    of conversation: UUID, after opened: LiveSegment.Header?, frames: Int
+  ) -> LiveSegment.Header {
+    manifest.nextSegment(of: conversation, after: opened, frames: frames)
   }
 
   /// Whether pieces of a conversation still wait on the phone, to send or to decide.
@@ -748,14 +860,17 @@ final class OfflineSync {
   /// none of it is sent afterwards. Returns once a piece of it already on its way has its
   /// answer, so a deletion on the server comes after it.
   func removeConversation(_ id: UUID) async {
-    let gone = manifest.remove(conversation: id, at: Date())
+    var gone: [Piece] = []
+    guard commit({ gone = $0.remove(conversation: id, at: Date()) }) else {
+      log.record("offlineDeleteFailed", "\(id.uuidString): the manifest could not be saved")
+      return
+    }
     for piece in gone {
       if let error = Self.removeFile(audioURL(piece.id)) {
         log.record("offlineDeleteFailed", "\(piece.key), \(error)")
       }
     }
     log.record("offlineConversationRemoved", "\(id.uuidString), \(gone.count) pieces deleted")
-    save()
     if uploading == id, let task = uploadTask { await task.value }
   }
 
@@ -767,13 +882,24 @@ final class OfflineSync {
     return error["message"] as? String
   }
 
-  private func delete(_ piece: Piece, reason: String) {
-    manifest.pieces.removeAll { $0.id == piece.id }
+  /// Deletes a piece, with `also` changed in the same save: its file goes only once the
+  /// manifest without it is on disk.
+  private func delete(
+    _ piece: Piece, reason: String, also: (inout Manifest) -> Void = { _ in }
+  ) {
+    guard
+      commit({
+        $0.pieces.removeAll { $0.id == piece.id }
+        also(&$0)
+      })
+    else {
+      log.record("offlineDeleteFailed", "\(piece.key): the manifest could not be saved")
+      return
+    }
     if let error = Self.removeFile(audioURL(piece.id)) {
       log.record("offlineDeleteFailed", "\(piece.key), \(error)")
     }
     log.record("offlineDeleted", "\(piece.key), \(reason)")
-    save()
   }
 
   /// Removes a file; the error, when there is one other than the file being already gone.
@@ -842,11 +968,29 @@ final class OfflineSync {
     Self.directory.appending(path: "\(id.uuidString).ogg")
   }
 
-  private func save() {
+  /// Writes the manifest; false when it could not, and the file on disk is the one before.
+  @discardableResult
+  private func save() -> Bool {
     do {
       try JSONEncoder().encode(manifest).write(to: Self.manifestURL, options: .atomic)
+      return true
     } catch {
       log.record("offlineManifestFailed", error.localizedDescription)
+      return false
     }
+  }
+
+  /// Applies a change to the manifest only once it is on disk: when it cannot be written, the
+  /// manifest in memory stays the one on disk, and the caller deletes nothing. Every change
+  /// after which a copy of the audio goes (a file, the pendant's memory) comes through here.
+  @discardableResult
+  private func commit(_ change: (inout Manifest) -> Void) -> Bool {
+    let before = manifest
+    change(&manifest)
+    guard save() else {
+      manifest = before
+      return false
+    }
+    return true
   }
 }

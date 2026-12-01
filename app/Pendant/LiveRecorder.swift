@@ -9,13 +9,17 @@ import PendantKit
 /// A segment opens with the first frame and closes after `livePieceSeconds`, when the
 /// conversation ends and when the pendant goes. Frames reach the file every `liveFlushEvery`,
 /// so an app death loses at most that much; a segment left by a dead process is closed by
-/// `recover` at the next launch. The counter of the last conversation is saved at every segment
-/// that opens or closes, so a conversation that resumes never reuses a key.
+/// `recover` at the next launch. Where a conversation's next segment starts comes from the
+/// manifest, saved with each piece, and from the segment this launch has open: a conversation
+/// that resumes never reuses a key.
 @MainActor
 final class LiveRecorder {
   /// Hands a closed segment to the queue; false when it could not be kept, and the file stays
   /// for the next launch.
   var onClosed: ((LiveSegment.Header, [TimedFrame]) -> Bool)?
+  /// The header of a conversation's next segment, after a segment of it this launch opened
+  /// with so many frames (`OfflineSync.nextSegment`).
+  var nextSegment: ((UUID, LiveSegment.Header?, Int) -> LiveSegment.Header)?
   var config: Configuration
 
   /// Seconds of audio in the open segment, written or not.
@@ -23,7 +27,8 @@ final class LiveRecorder {
 
   private let log: ProbeLog
   private var conversation: UUID?
-  private var counter: LiveCounter?
+  /// The last segment this launch opened, and its frames: the next starts after it.
+  private var lastOpened: (header: LiveSegment.Header, frames: Int)?
   private var open: Open?
   /// Records not yet written, and when the oldest of them arrived.
   private var buffer = Data()
@@ -43,7 +48,6 @@ final class LiveRecorder {
 
   private static let directory = FileManager.default.urls(
     for: .applicationSupportDirectory, in: .userDomainMask)[0].appending(path: "live")
-  private static let counterURL = directory.appending(path: "counter.json")
 
   init(config: Configuration, log: ProbeLog) {
     self.config = config
@@ -54,7 +58,6 @@ final class LiveRecorder {
     } catch {
       log.record("liveSegmentFailed", "folder: \(error.localizedDescription)")
     }
-    counter = log.loadState(LiveCounter?.self, from: Self.counterURL, or: nil)
   }
 
   /// A conversation in pieces starts or resumes: its frames go to segments from now.
@@ -82,6 +85,7 @@ final class LiveRecorder {
     buffer.append(LiveSegment.record(TimedFrame(at: date, frame: frame)))
     open?.last = date
     open?.frames += 1
+    lastOpened?.frames += 1
     openSeconds += OfflinePlan.frameSeconds
     if bufferSince == nil { bufferSince = date }
     if let since = bufferSince, date.timeIntervalSince(since) >= config.liveFlushEvery { flush() }
@@ -127,10 +131,10 @@ final class LiveRecorder {
   // MARK: Segments
 
   private func openSegment(for conversation: UUID, at date: Date) -> Bool {
-    let header = (counter ?? LiveCounter(conversation: conversation)).next(for: conversation)
-    // The index is taken before the file exists: a crash in between leaves a gap, never a key
-    // used twice.
-    guard saveCounter(LiveCounter.opened(header)) else { return false }
+    guard
+      let header = nextSegment?(conversation, lastOpened?.header, lastOpened?.frames ?? 0)
+    else { return false }
+    lastOpened = (header, 0)
     let url = Self.directory.appending(path: "\(header.piece.uuidString).seg")
     let path = url.path(percentEncoded: false)
     guard FileManager.default.createFile(atPath: path, contents: LiveSegment.header(header)),
@@ -200,8 +204,6 @@ final class LiveRecorder {
 
   /// Hands a segment's frames to the queue and removes its file once they are kept.
   private func finish(_ header: LiveSegment.Header, frames: [TimedFrame], url: URL) {
-    let base = counter ?? LiveCounter(conversation: header.conversation)
-    _ = saveCounter(base.closed(header, frames: frames.count))
     if !frames.isEmpty {
       guard onClosed?(header, frames) == true else {
         log.record("liveSegmentKept", "\(url.lastPathComponent) waits for the next launch")
@@ -215,14 +217,4 @@ final class LiveRecorder {
     }
   }
 
-  private func saveCounter(_ new: LiveCounter) -> Bool {
-    do {
-      try JSONEncoder().encode(new).write(to: Self.counterURL, options: .atomic)
-      counter = new
-      return true
-    } catch {
-      log.record("liveCounterFailed", error.localizedDescription)
-      return false
-    }
-  }
 }

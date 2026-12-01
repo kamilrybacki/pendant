@@ -164,6 +164,17 @@ final class CaptureCoordinator {
     onSubmissionsChanged?()
   }
 
+  /// Gives back to the conversations known by their pieces the submissions the manifest has
+  /// and the log lost.
+  func relink(_ named: [(conversation: UUID, submission: Submission)]) {
+    var changed = false
+    for (id, submission) in named where conversations.relink(id, submission) {
+      log.record("conversationRelinked", "\(id.uuidString) to \(submission.id)")
+      changed = true
+    }
+    if changed { save() }
+  }
+
   /// The conversations still going, with until when: the live one for as long as it lasts
   /// (`distantFuture`), and one cut by a disconnection until its resume grace ends
   /// (`CaptureController.resumesUntil`). Their last piece waits for more of them.

@@ -149,6 +149,37 @@ private func packet(_ seq: UInt64, _ seconds: Double) -> StoredPacket {
     #expect(PieceQueue.next(queue, targets: [:], serverPieces: true)?.piece == queue[2].id)
   }
 
+  @Test func keepsTheSubmissionOfAConversationWhoseLogWasLost() {
+    let c = UUID()
+    var m = OfflineManifest()
+    m.pieces = [piece(c, 1)]
+    m.named(c, Submission(id: "s1", url: nil), at: t0)
+    // A later name never replaces the first.
+    m.named(c, Submission(id: "other", url: nil), at: t0)
+    // The conversation log was set aside: the manifest still links the piece.
+    let targets = m.targets([:])
+    #expect(targets[c] == PieceTarget(submission: "s1", streams: false, going: false))
+    #expect(
+      PieceQueue.next(m.pieces, targets: targets, serverPieces: true)?.continues == "s1")
+    // The log takes it back for a conversation in pieces that lost it, never for a stream.
+    var conversations = ConversationLog()
+    let inPieces = conversations.begin(at: t0, transport: .pieces)
+    let streamed = conversations.begin(at: t0.addingTimeInterval(10))
+    let relinked = conversations.relink(inPieces, Submission(id: "s1", url: nil))
+    let streamRelinked = conversations.relink(streamed, Submission(id: "s1", url: nil))
+    let twice = conversations.relink(inPieces, Submission(id: "s2", url: nil))
+    #expect(relinked && !streamRelinked && !twice)
+    // With the log, its going and streaming stay; the manifest's submission wins.
+    let log = [c: PieceTarget(submission: nil, streams: false, going: true)]
+    #expect(m.targets(log)[c] == PieceTarget(submission: "s1", streams: false, going: true))
+    // Forgotten only once nothing of it is left and it is old.
+    m.pruneRemoved(now: t0.addingTimeInterval(40 * 86400))
+    #expect(m.link(c) != nil)
+    m.pieces = []
+    m.pruneRemoved(now: t0.addingTimeInterval(40 * 86400))
+    #expect(m.link(c) == nil)
+  }
+
   @Test func refusesOnlyWhatTheServerWouldRefuseAgain() {
     #expect(PieceAnswer(status: 201) == .accepted && PieceAnswer(status: 200) == .accepted)
     #expect(PieceAnswer(status: 409) == .busy)

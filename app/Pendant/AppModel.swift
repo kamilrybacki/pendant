@@ -500,6 +500,13 @@ final class AppModel {
     capture.live.onClosed = { [weak self] header, frames in
       self?.offline.keepLive(header, frames: frames) ?? false
     }
+    capture.live.nextSegment = { [weak self] conversation, opened, frames in
+      self?.offline.nextSegment(of: conversation, after: opened, frames: frames)
+        ?? LiveSegment.Header(piece: UUID(), conversation: conversation, index: 0, seqFirst: 0)
+    }
+    // A conversation whose log lost the submission of its first piece (the app died between
+    // the two saves of the confirmation) takes it back from the manifest.
+    capture.relink(offline.namedSubmissions)
     // A segment left open by a dead launch is the only copy of its audio: into the queue first.
     capture.live.recover()
     capture.uplink.onHello = { [weak self] info in self?.serverIntroduced(info) }

@@ -328,6 +328,18 @@ public struct ConversationLog: Codable, Equatable, Sendable {
     return true
   }
 
+  /// Takes back the submission of a conversation known by its pieces that has none: the
+  /// manifest keeps it, and the log lost it when the app died between their saves. Returns
+  /// whether it did.
+  @discardableResult
+  public mutating func relink(_ id: UUID, _ submission: Submission) -> Bool {
+    guard let i = conversations.firstIndex(where: { $0.id == id }),
+      conversations[i].madeByPieces, conversations[i].submission == nil
+    else { return false }
+    conversations[i].submission = submission
+    return true
+  }
+
   /// A closed conversation whose audio waited on the phone has all of it on the server.
   public mutating func delivered(_ id: UUID) {
     guard let i = conversations.firstIndex(where: { $0.id == id }),
