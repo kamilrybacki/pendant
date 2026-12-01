@@ -288,6 +288,12 @@ final class OfflineSync {
   }
 
   private func startReadIfDue(force: Bool = false) {
+    // A read whose bytes are in the read file and not yet in pieces: that file may be the only
+    // copy of them, and a new read would truncate it. It is cut into pieces first.
+    guard manifest.readingFrom == nil else {
+      recoverRead()
+      return
+    }
     let config = capture.config
     guard link.ready, link.storageSettled, !link.storageReading, link.ringRead == nil,
       activity == .idle, !planning, config.offlinePolicy == .send, serverTakesOffline,
@@ -309,23 +315,24 @@ final class OfflineSync {
       return
     }
     let chunk = UInt64(max(1, config.offlineReadChunk / StoredPackets.packetSeconds))
-    let path = Self.readURL.path(percentEncoded: false)
-    guard FileManager.default.createFile(atPath: path, contents: nil),
-      let file = FileHandle(forWritingAtPath: path)
-    else {
-      log.record("offlineReadFailed", "cannot create \(path)")
-      return
-    }
-    // The read in progress is on disk before any byte of it: the pendant frees what it sends,
-    // and a launch that dies mid-read finds the bytes of the read file only through it.
+    // The read in progress is on disk before the read file is made and before any byte of it:
+    // the pendant frees what it sends, and a launch that dies mid-read finds the bytes of the
+    // read file only through it. A read file made and then failed is an empty read, which the
+    // recovery clears.
     guard
       commit({
         $0.cursor = start
         $0.readingFrom = start
       })
     else {
-      try? file.close()
       log.record("offlineReadFailed", "the manifest could not be saved: no read")
+      return
+    }
+    let path = Self.readURL.path(percentEncoded: false)
+    guard FileManager.default.createFile(atPath: path, contents: nil),
+      let file = FileHandle(forWritingAtPath: path)
+    else {
+      log.record("offlineReadFailed", "cannot create \(path)")
       return
     }
     readFile = file
@@ -366,7 +373,28 @@ final class OfflineSync {
     try? readFile?.close()
     readFile = nil
     let size = StoredPackets.packetBytes
-    let raw = (try? Data(contentsOf: Self.readURL)) ?? Data()
+    // A read file that is there and cannot be read is not an empty read: it stays, with the
+    // read in the manifest, for the next try.
+    let raw: Data
+    do {
+      raw = try Data(contentsOf: Self.readURL)
+    } catch CocoaError.fileReadNoSuchFile {
+      raw = Data()
+    } catch {
+      log.record("offlineReadFailed", "read file: \(error.localizedDescription)")
+      activity = .idle
+      return
+    }
+    var carried: Data?
+    if let carry = manifest.carry {
+      do {
+        carried = try Data(contentsOf: Self.carryURL(carry))
+      } catch {
+        log.record("offlineReadFailed", "kept tail: \(error.localizedDescription)")
+        activity = .idle
+        return
+      }
+    }
     let read = UInt64(raw.count / size)
     log.record("offlineReadEnd", "\(complete ? "complete" : "cut short"), \(read) packets")
     // Whole packets only, so a tail kept for the next read joins it at a packet boundary.
@@ -374,7 +402,7 @@ final class OfflineSync {
     var first = readStart
     var parts: [Part] = []
     var carriedConversation: UUID?
-    if let carry = manifest.carry, let carried = try? Data(contentsOf: Self.carryURL(carry)) {
+    if let carry = manifest.carry, let carried {
       if carry.from + UInt64(carried.count / size) == readStart {
         data = carried + data
         first = carry.from
@@ -395,7 +423,7 @@ final class OfflineSync {
   /// The tail kept for a next read that will not come (the memory has nothing more): it is
   /// cut into pieces on its own.
   private func flushCarry() {
-    guard let carry = manifest.carry, !planning,
+    guard let carry = manifest.carry, !planning, manifest.readingFrom == nil,
       let carried = try? Data(contentsOf: Self.carryURL(carry))
     else { return }
     plan(
