@@ -56,6 +56,8 @@ final class AppModel {
     var firmware: String?
     /// Until when a recording cut by a disconnection resumes by itself.
     var resumesUntil: Date?
+    /// The phone cannot write the audio waiting for the server.
+    var cannotStore = false
   }
 
   /// What the pendant pages show.
@@ -289,6 +291,7 @@ final class AppModel {
     s.queueCapacity = queue.capacity
     s.level = capture.level
     s.resumesUntil = capture.controller.resumesUntil(config: config)
+    s.cannotStore = capture.live.storageFailing || offline.storageFailing
     s.notice = HomeNotice.top(noticeInputs(s))
     return s
   }
@@ -318,7 +321,7 @@ final class AppModel {
   /// pieces.
   var waitingSeconds: Double {
     if let demo { return demo.snapshot.queuedSeconds }
-    return capture.uplink.spooledSeconds + offline.waitingSeconds + capture.live.openSeconds
+    return capture.uplink.spooledSeconds + offline.waitingSeconds + capture.live.waitingSeconds
   }
 
   /// The fuller of the two bounds on the audio waiting on the phone: the stream's queue in
@@ -344,6 +347,7 @@ final class AppModel {
     i.bluetoothDenied = s.mode == .denied
     i.bluetoothOff = s.mode == .bluetoothOff
     i.tokenRejected = s.serverState == .tokenRejected
+    i.cannotStore = s.cannotStore
     i.queueFill = s.queueUsed / max(1, s.queueCapacity)
     i.batteryPercent = s.charging || (demo == nil && batteryNoticeDismissed) ? nil : s.battery
     i.batteryThreshold = config.batteryThreshold

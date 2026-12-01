@@ -1376,6 +1376,16 @@
         }
       }
     },
+    "Free some space on the phone. Until then the audio waits in the app’s memory, and is lost if the app closes." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Libera un po’ di spazio sul telefono. Fino ad allora l’audio aspetta nella memoria dell’app, e si perde se l’app si chiude."
+          }
+        }
+      }
+    },
     "From %@ to %@" : {
       "localizations" : {
         "en" : {
@@ -4328,6 +4338,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Il telefono non riesce a salvare l’elenco dei pezzi."
+          }
+        }
+      }
+    },
+    "The phone can’t store the audio" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il telefono non riesce a salvare l’audio"
           }
         }
       }

@@ -55,6 +55,8 @@ final class OfflineSync {
   var storedSeconds: Double { manifest.pieces.reduce(0) { $0 + $1.seconds } }
   /// Why the last upload failed, when it did.
   private(set) var problem: String?
+  /// The last save of the manifest failed: what it would name stays where it was.
+  private(set) var storageFailing = false
 
   private var manifest: Manifest
   private let link: DeviceLink
@@ -989,8 +991,10 @@ final class OfflineSync {
     change(&manifest)
     guard save() else {
       manifest = before
+      storageFailing = true
       return false
     }
+    storageFailing = false
     return true
   }
 }

@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import PendantKit
 
 /// Writes the audio of a live conversation in pieces to segment files on the phone, and closes
@@ -7,43 +8,52 @@ import PendantKit
 /// tested).
 ///
 /// A segment opens with the first frame and closes after `livePieceSeconds`, when the
-/// conversation ends and when the pendant goes. Frames reach the file every `liveFlushEvery`,
-/// so an app death loses at most that much; a segment left by a dead process is closed by
-/// `recover` at the next launch. Where a conversation's next segment starts comes from the
-/// manifest, saved with each piece, and from the segment this launch has open: a conversation
-/// that resumes never reuses a key.
-@MainActor
+/// conversation ends and when the pendant goes. Its frames stay in memory until the queue has
+/// its piece, and reach its file every `liveFlushEvery`: an app death loses at most that much,
+/// and a segment left by a dead process is closed by `recover` at the next launch. When the
+/// phone cannot write, nothing is dropped: the frames wait in memory, every write is tried again
+/// at the next flush, and `storageFailing` tells the home. Where a conversation's next segment
+/// starts comes from the manifest, saved with each piece, and from the segments this launch
+/// opened: a conversation that resumes never reuses a key.
+@MainActor @Observable
 final class LiveRecorder {
-  /// Hands a closed segment to the queue; false when it could not be kept, and the file stays
-  /// for the next launch.
-  var onClosed: ((LiveSegment.Header, [TimedFrame]) -> Bool)?
+  /// Hands a closed segment to the queue; false when it could not be kept: it stays in memory
+  /// and its file stays on disk, and both are tried again.
+  @ObservationIgnored var onClosed: ((LiveSegment.Header, [TimedFrame]) -> Bool)?
   /// The header of a conversation's next segment, after a segment of it this launch opened
   /// with so many frames (`OfflineSync.nextSegment`).
-  var nextSegment: ((UUID, LiveSegment.Header?, Int) -> LiveSegment.Header)?
-  var config: Configuration
+  @ObservationIgnored var nextSegment: ((UUID, LiveSegment.Header?, Int) -> LiveSegment.Header)?
+  @ObservationIgnored var config: Configuration
 
-  /// Seconds of audio in the open segment, written or not.
-  private(set) var openSeconds: Double = 0
+  /// The phone could not write a segment, or the queue could not keep one: audio waits in the
+  /// app's memory, and is lost if the app closes.
+  private(set) var storageFailing = false
+  /// Seconds of audio not yet in the queue: the open segment and those waiting to be kept.
+  @ObservationIgnored var waitingSeconds: Double {
+    Double((open?.frames.count ?? 0) + unkept.reduce(0) { $0 + $1.frames.count })
+      * OfflinePlan.frameSeconds
+  }
 
-  private let log: ProbeLog
-  private var conversation: UUID?
+  @ObservationIgnored private let log: ProbeLog
+  @ObservationIgnored private var conversation: UUID?
   /// The last segment this launch opened, and its frames: the next starts after it.
-  private var lastOpened: (header: LiveSegment.Header, frames: Int)?
-  private var open: Open?
-  /// Records not yet written, and when the oldest of them arrived.
-  private var buffer = Data()
-  private var bufferSince: Date?
+  @ObservationIgnored private var lastOpened: (header: LiveSegment.Header, frames: Int)?
+  @ObservationIgnored private var open: Segment?
+  /// Closed segments the queue could not keep yet, oldest first.
+  @ObservationIgnored private var unkept: [Segment] = []
+  /// When the open segment's frames last reached its file, or the last try did.
+  @ObservationIgnored private var lastFlush = Date.distantPast
 
-  /// The segment being written.
-  private struct Open {
+  /// A segment: its frames in memory, and how much of them its file holds.
+  private struct Segment {
     let header: LiveSegment.Header
     let url: URL
-    let handle: FileHandle
-    let first: Date
-    var last: Date
-    var frames: Int
+    var handle: FileHandle?
+    var frames: [TimedFrame] = []
+    /// Frames whose records are in the file, after its header.
+    var writtenFrames = 0
     /// Bytes of the file known to be written whole: a write cut short is never read back.
-    var written: Int
+    var writtenBytes = 0
   }
 
   private static let directory = FileManager.default.urls(
@@ -75,20 +85,19 @@ final class LiveRecorder {
   /// One frame of the conversation, received now.
   func append(_ frame: Data, at date: Date = Date()) {
     guard let conversation else { return }
-    if let o = open,
-      LiveSegment.startsNew(
-        first: o.first, last: o.last, at: date, seconds: config.livePieceSeconds)
+    if let o = open, let first = o.frames.first?.at, let last = o.frames.last?.at,
+      LiveSegment.startsNew(first: first, last: last, at: date, seconds: config.livePieceSeconds)
     {
       close()
     }
-    if open == nil, !openSegment(for: conversation, at: date) { return }
-    buffer.append(LiveSegment.record(TimedFrame(at: date, frame: frame)))
-    open?.last = date
-    open?.frames += 1
+    if open == nil { openSegment(for: conversation) }
+    open?.frames.append(TimedFrame(at: date, frame: frame))
     lastOpened?.frames += 1
-    openSeconds += OfflinePlan.frameSeconds
-    if bufferSince == nil { bufferSince = date }
-    if let since = bufferSince, date.timeIntervalSince(since) >= config.liveFlushEvery { flush() }
+    if date.timeIntervalSince(lastFlush) >= config.liveFlushEvery {
+      lastFlush = date
+      flush()
+      keepUnkept()
+    }
   }
 
   /// Closes the segments a dead process left open, oldest first, into pieces.
@@ -97,7 +106,9 @@ final class LiveRecorder {
     do {
       files = try FileManager.default.contentsOfDirectory(
         at: Self.directory, includingPropertiesForKeys: [.creationDateKey]
-      ).filter { $0.pathExtension == "seg" && $0 != open?.url }
+      ).filter { url in
+        url.pathExtension == "seg" && url != open?.url && !unkept.contains { $0.url == url }
+      }
     } catch {
       log.record("liveRecoverFailed", error.localizedDescription)
       return
@@ -124,97 +135,121 @@ final class LiveRecorder {
       log.record(
         "liveRecovered",
         "\(header.conversation.uuidString) #\(header.index), \(frames.count) frames")
-      finish(header, frames: frames, url: url)
+      if !frames.isEmpty, onClosed?(header, frames) != true {
+        log.record("liveSegmentKept", "\(url.lastPathComponent) waits for the next launch")
+        continue
+      }
+      remove(url)
     }
   }
 
   // MARK: Segments
 
-  private func openSegment(for conversation: UUID, at date: Date) -> Bool {
+  /// Opens a segment in memory, and its file when the phone can write it.
+  private func openSegment(for conversation: UUID) {
     guard
       let header = nextSegment?(conversation, lastOpened?.header, lastOpened?.frames ?? 0)
-    else { return false }
+    else { return }
     lastOpened = (header, 0)
-    let url = Self.directory.appending(path: "\(header.piece.uuidString).seg")
-    let path = url.path(percentEncoded: false)
-    guard FileManager.default.createFile(atPath: path, contents: LiveSegment.header(header)),
-      let handle = FileHandle(forWritingAtPath: path)
-    else {
-      log.record("liveSegmentFailed", "cannot create \(url.lastPathComponent)")
-      return false
-    }
-    do {
-      try handle.seekToEnd()
-    } catch {
-      log.record("liveSegmentFailed", error.localizedDescription)
-      return false
-    }
-    open = Open(
-      header: header, url: url, handle: handle, first: date, last: date, frames: 0,
-      written: LiveSegment.headerBytes)
+    open = Segment(
+      header: header, url: Self.directory.appending(path: "\(header.piece.uuidString).seg"))
     log.record("liveSegment", "\(header.conversation.uuidString) #\(header.index) open")
-    return true
-  }
-
-  /// Writes the frames kept in memory to the open segment.
-  private func flush() {
-    guard let o = open, !buffer.isEmpty else { return }
-    do {
-      try o.handle.seek(toOffset: UInt64(o.written))
-      try o.handle.write(contentsOf: buffer)
-    } catch {
-      // The phone is full or the file is gone: the frames stay in memory, the next flush tries
-      // again, and closing takes them from memory.
-      log.record("liveSegmentFailed", "write: \(error.localizedDescription)")
-      return
-    }
-    open?.written += buffer.count
-    buffer.removeAll(keepingCapacity: true)
-    bufferSince = nil
-  }
-
-  /// Closes the open segment into a piece; its file goes once the queue has the piece.
-  private func close() {
-    guard let o = open else { return }
     flush()
-    do {
-      try o.handle.close()
-    } catch {
-      log.record("liveSegmentFailed", "close: \(error.localizedDescription)")
-    }
-    open = nil
-    openSeconds = 0
-    let data: Data
-    do {
-      data = try Data(contentsOf: o.url)
-    } catch {
-      log.record("liveSegmentFailed", "read: \(error.localizedDescription)")
-      return
-    }
-    // What could not be written is still in memory: it goes into the piece too.
-    let pending = buffer
-    buffer.removeAll()
-    bufferSince = nil
-    guard let (header, written) = LiveSegment.read(data.prefix(o.written) + pending) else {
-      log.record("liveSegmentFailed", "\(o.url.lastPathComponent) unreadable")
-      return
-    }
-    finish(header, frames: written, url: o.url)
   }
 
-  /// Hands a segment's frames to the queue and removes its file once they are kept.
-  private func finish(_ header: LiveSegment.Header, frames: [TimedFrame], url: URL) {
-    if !frames.isEmpty {
-      guard onClosed?(header, frames) == true else {
-        log.record("liveSegmentKept", "\(url.lastPathComponent) waits for the next launch")
+  /// Writes to the open segment's file the frames it does not hold yet, creating the file when
+  /// it is missing. A failure leaves the frames in memory for the next try.
+  private func flush() {
+    guard var o = open else { return }
+    defer { open = o }
+    do {
+      if o.handle == nil {
+        let path = o.url.path(percentEncoded: false)
+        guard FileManager.default.createFile(atPath: path, contents: LiveSegment.header(o.header))
+        else { throw CocoaError(.fileWriteUnknown) }
+        o.handle = try FileHandle(forWritingTo: o.url)
+        o.writtenBytes = LiveSegment.headerBytes
+        o.writtenFrames = 0
+      }
+      guard o.writtenFrames < o.frames.count, let handle = o.handle else {
+        writing(ok: true)
         return
       }
+      let records = o.frames[o.writtenFrames...].reduce(into: Data()) {
+        $0.append(LiveSegment.record($1))
+      }
+      try handle.seek(toOffset: UInt64(o.writtenBytes))
+      try handle.write(contentsOf: records)
+      o.writtenBytes += records.count
+      o.writtenFrames = o.frames.count
+      writing(ok: true)
+    } catch {
+      writing(ok: false, error.localizedDescription)
     }
+  }
+
+  /// Closes the open segment into a piece. Its frames come from memory, never from its file:
+  /// what the file could not take is in the piece too. A piece the queue could not keep waits
+  /// with its frames in memory, and the next segment always starts empty.
+  private func close() {
+    guard var o = open else { return }
+    open = nil
+    flush(&o)
+    if let handle = o.handle {
+      do {
+        try handle.close()
+      } catch {
+        log.record("liveSegmentFailed", "close: \(error.localizedDescription)")
+      }
+      o.handle = nil
+    }
+    guard !o.frames.isEmpty else {
+      remove(o.url)
+      return
+    }
+    unkept.append(o)
+    keepUnkept()
+  }
+
+  /// Writes a segment that is closing, as `flush` writes the open one.
+  private func flush(_ o: inout Segment) {
+    open = o
+    flush()
+    if let flushed = open { o = flushed }
+    open = nil
+  }
+
+  /// Hands the closed segments to the queue, oldest first, and removes the file of each kept.
+  private func keepUnkept() {
+    while let first = unkept.first {
+      guard onClosed?(first.header, first.frames) == true else {
+        writing(ok: false, "the queue could not keep \(first.url.lastPathComponent)")
+        return
+      }
+      unkept.removeFirst()
+      remove(first.url)
+    }
+    if open?.handle != nil || open == nil { writing(ok: true) }
+  }
+
+  /// Whether the phone takes the audio now, for the home's notice.
+  private func writing(ok: Bool, _ reason: String? = nil) {
+    let failing = !ok || !unkept.isEmpty
+    if failing != storageFailing {
+      storageFailing = failing
+      log.record(
+        failing ? "liveStorageFailing" : "liveStorageBack",
+        reason ?? (failing ? "segments wait in memory" : "segments reach the phone again"))
+    }
+  }
+
+  private func remove(_ url: URL) {
     do {
       try FileManager.default.removeItem(at: url)
+    } catch CocoaError.fileNoSuchFile {
+      return
     } catch {
       log.record("liveSegmentFailed", "remove: \(error.localizedDescription)")
     }
   }
-
 }

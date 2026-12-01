@@ -316,6 +316,12 @@ struct HomeNoticeCard: View {
         "Turn it back on from Control Center or Settings. Meanwhile the pendant records to its own memory.",
         [("Open Settings", model.openSystemSettings)]
       )
+    case .cannotStore:
+      return (
+        "The phone can’t store the audio",
+        "Free some space on the phone. Until then the audio waits in the app’s memory, and is lost if the app closes.",
+        []
+      )
     case .tokenRejected:
       let title: LocalizedStringResource =
         s.serverFailingSince.map { "The server rejected the token at \(Clock.time($0))" }

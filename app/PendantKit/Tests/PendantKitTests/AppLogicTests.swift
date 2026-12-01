@@ -157,6 +157,10 @@ private func at(_ hour: Int, _ minute: Int, day: Int = 26) -> Date {
     i.queueFill = 0.9
     #expect(HomeNotice.top(i) == .queueNearlyFull)
     i.tokenRejected = true
+    #expect(HomeNotice.top(i) == .tokenRejected)
+    // Audio that only the app's memory holds comes before the server.
+    i.cannotStore = true
+    #expect(HomeNotice.top(i) == .cannotStore)
     i.bluetoothOff = true
     #expect(HomeNotice.top(i) == .bluetoothOff)
     i.bluetoothDenied = true

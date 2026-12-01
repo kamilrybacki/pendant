@@ -54,6 +54,8 @@ public enum HomeNotice: Equatable, Sendable, CaseIterable {
   case bluetoothDenied
   /// The phone's Bluetooth is off.
   case bluetoothOff
+  /// The phone cannot write the audio waiting for the server: it waits in the app's memory.
+  case cannotStore
   /// The server rejected the token.
   case tokenRejected
   /// The queue is nearly full.
@@ -67,6 +69,7 @@ public enum HomeNotice: Equatable, Sendable, CaseIterable {
   public struct Inputs: Equatable, Sendable {
     public var bluetoothDenied = false
     public var bluetoothOff = false
+    public var cannotStore = false
     public var tokenRejected = false
     /// Fraction of the queue in use, 0 to 1.
     public var queueFill: Double = 0
@@ -84,6 +87,7 @@ public enum HomeNotice: Equatable, Sendable, CaseIterable {
   public static func top(_ i: Inputs) -> HomeNotice? {
     if i.bluetoothDenied { return .bluetoothDenied }
     if i.bluetoothOff { return .bluetoothOff }
+    if i.cannotStore { return .cannotStore }
     if i.tokenRejected { return .tokenRejected }
     if i.queueFill >= queueWarning { return .queueNearlyFull }
     if let b = i.batteryPercent, b < i.batteryThreshold { return .batteryLow }

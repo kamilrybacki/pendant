@@ -24,6 +24,7 @@ enum DemoScene: String, CaseIterable {
   case homeToken = "home.token"
   case homeFull = "home.full"
   case homeFirmware = "home.fw"
+  case homeNoSpace = "home.nospace"
   case today
   case yesterday = "today.yesterday"
   case emptyDay = "today.empty"
@@ -275,6 +276,9 @@ enum DemoScene: String, CaseIterable {
     case .homeFirmware:
       s.firmware = "3.0.24"
       s.notice = .firmwareUnsupported
+    case .homeNoSpace:
+      s.cannotStore = true
+      s.notice = .cannotStore
     default:
       break
     }
