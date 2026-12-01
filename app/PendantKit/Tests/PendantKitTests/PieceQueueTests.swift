@@ -229,6 +229,41 @@ private func packet(_ seq: UInt64, _ seconds: Double) -> StoredPacket {
     #expect(again == clamped)
   }
 
+  @Test func keepsSendingWhatIsRemovedFromThePhoneOnly() {
+    let c = UUID()
+    var m = OfflineManifest()
+    m.pieces = [piece(c, 0), piece(UUID(), 1)]
+    m.mark(c, .phoneOnly, at: t0)
+    // Its pieces still go, are never refused, and nothing of it shows on the phone again.
+    #expect(m.sendable.count == 2 && !m.isRemoved(c) && m.isHidden(c))
+    // Not forgotten while its pieces wait.
+    m.pruneRemoved(now: t0.addingTimeInterval(40 * 86400))
+    #expect(m.removal(c) == .phoneOnly)
+  }
+
+  @Test func holdsThePiecesOfAConversationBeingDeleted() {
+    let c = UUID()
+    var m = OfflineManifest()
+    m.pieces = [piece(c, 0), piece(c, 1), piece(UUID(), 2)]
+    m.mark(c, .deleting, at: t0)
+    #expect(m.sendable.map(\.id) == [m.pieces[2].id] && !m.isHidden(c))
+    #expect(m.deletionsDue.map(\.conversation) == [c])
+    // The server held it open: its pieces go, and it is deleted once they are there.
+    m.mark(c, .deleteWhenSent, at: t0)
+    #expect(m.sendable.count == 3 && m.deletionsDue.count == 1)
+    // A deletion that did not go through leaves it as it was.
+    m.unmark(c)
+    #expect(m.removal(c) == nil && m.deletionsDue.isEmpty)
+    // Never forgotten while still to do.
+    m.mark(c, .deleting, at: t0)
+    m.pruneRemoved(now: t0.addingTimeInterval(400 * 86400))
+    #expect(m.removal(c) == .deleting)
+    // A removal written before they had a state was a deletion everywhere.
+    let old = #"{"removed": [{"conversation": "\#(c.uuidString)", "at": 0}]}"#
+    let read = try? JSONDecoder().decode(OfflineManifest.self, from: Data(old.utf8))
+    #expect(read?.isRemoved(c) == true)
+  }
+
   @Test func dropsTheRemovedConversationsPieces() {
     let c = UUID()
     var m = OfflineManifest()

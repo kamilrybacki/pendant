@@ -105,14 +105,17 @@ final class SubmissionClient {
     case deleted
     /// The server does not know it, or it is past the token's reach: it may still be there.
     case notFound
+    /// 409 without `Retry-After`: the server still records it. A conversation in pieces stays
+    /// open there until its last piece arrives.
+    case stillOpen
     /// No answer, or an error: nothing changed, it can be tried again.
     case failed(String)
   }
 
-  /// Deletes the submission of a conversation on the server.
-  func delete(_ conversation: Conversation) async -> Deletion {
-    guard let op = conversation.submission, let credentials = Credentials.load(),
-      let base = credentials.httpBase, let url = op.readURL(base: base)
+  /// Deletes a submission on the server.
+  func delete(_ op: Submission) async -> Deletion {
+    guard let credentials = Credentials.load(), let base = credentials.httpBase,
+      let url = op.readURL(base: base)
     else { return .failed(String(localized: "No server set up.")) }
     var request = credentials.get(url, timeout: Self.timeout)
     request.httpMethod = "DELETE"
@@ -131,9 +134,7 @@ final class SubmissionClient {
           // Still closing on the server: it says when to ask again. Without a Retry-After the
           // conversation is still being recorded, and waiting would not help.
           guard let wait = http?.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init)
-          else {
-            return .failed(String(localized: "The server is still recording this conversation."))
-          }
+          else { return .stillOpen }
           guard waited + wait <= capture.config.deleteWaitMax else {
             return .failed(String(localized: "The server is still closing this conversation."))
           }

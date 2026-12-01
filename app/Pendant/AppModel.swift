@@ -508,6 +508,10 @@ final class AppModel {
       self?.offline.nextSegment(of: conversation, after: opened, frames: frames)
         ?? LiveSegment.Header(piece: UUID(), conversation: conversation, index: 0, seqFirst: 0)
     }
+    offline.onDeleteDue = { [weak self] id in
+      Task { _ = await self?.deleteEverywhere(id, background: true) }
+    }
+    resumeDeletions()
     // A conversation whose log lost the submission of its first piece (the app died between
     // the two saves of the confirmation) takes it back from the manifest.
     capture.relink(offline.namedSubmissions)
@@ -610,35 +614,103 @@ final class AppModel {
     conversations.conversations.contains { $0.submission?.transcript != nil }
   }
 
-  /// Whether a conversation can be deleted on the server now.
+  /// Whether a conversation can be deleted on the server now: the server deletes and its
+  /// submission is still in reach, or nothing of it reached the server yet and its pieces wait
+  /// on the phone, where deleting it drops them.
   func canDeleteOnServer(_ c: Conversation) -> Bool {
-    guard c.status != .live, let op = c.submission else { return false }
-    return serverInfo.supports(.delete) && op.reachable(now: Date())
+    guard c.status != .live else { return false }
+    if let op = c.submission ?? (demo == nil ? offline.submission(of: c.id) : nil) {
+      return serverInfo.supports(.delete) && op.reachable(now: Date())
+    }
+    return demo == nil && (c.travelsInPieces || c.isOffline) && offline.hasPieces(of: c.id)
+  }
+
+  /// Whether the server named a submission for the conversation: something of it is there.
+  func reachedServer(_ c: Conversation) -> Bool {
+    c.submission != nil || (demo == nil && offline.submission(of: c.id) != nil)
   }
 
   /// Deletes a closed conversation: on the server too when `onServer`, then from this phone.
   /// Returns why the server part did not go through, nil when everything was done.
+  ///
+  /// Removing it from this phone only never destroys audio the server has not confirmed: its
+  /// pieces keep going. Deleting it on the server too drops its pieces only once the server
+  /// deleted it, or when nothing of it reached the server.
   func deleteConversation(_ c: Conversation, onServer: Bool) async -> String? {
     guard demo == nil else { return nil }
-    // Its audio still on the phone goes first: none of it is sent afterwards, and a piece on
-    // its way lands before the server deletes the conversation.
-    await offline.removeConversation(c.id)
-    if onServer {
-      switch await transcripts.delete(c) {
-      case .deleted: break
-      case .notFound:
-        capture.removeConversation(c.id)
-        return
-          String(
-            localized:
-              "The server didn’t find it, maybe it was already deleted: I’ve removed it from this phone."
-          )
-      case .failed(let reason):
-        return String(localized: "I didn’t delete it. \(reason) Try again later.")
-      }
+    guard onServer else {
+      offline.removeFromPhone(c.id)
+      capture.removeConversation(c.id)
+      return nil
     }
-    capture.removeConversation(c.id)
-    return nil
+    return await deleteEverywhere(c.id, background: false)
+  }
+
+  /// Conversations being deleted now, so two runs never overlap.
+  private var deletingNow: Set<UUID> = []
+
+  /// Deletes a conversation on the server and then on the phone. The state of the deletion is
+  /// in the manifest before anything is sent, so an app death in the middle resumes it at the
+  /// next launch (`resumeDeletions`). A deletion asked by the user that fails leaves everything
+  /// as it was; one resumed in the background keeps waiting for the next try.
+  private func deleteEverywhere(_ id: UUID, background: Bool) async -> String? {
+    guard !deletingNow.contains(id) else { return nil }
+    deletingNow.insert(id)
+    defer { deletingNow.remove(id) }
+    // Its pieces stop going, and the one on its way, if any, lands before the deletion.
+    guard await offline.startDeleting(id) else {
+      return String(
+        localized: "I didn’t delete it. The phone can’t save its list of pieces. Try again later.")
+    }
+    guard let op = capture.conversations.conversation(id)?.submission ?? offline.submission(of: id)
+    else {
+      // Nothing of it reached the server: its pieces here are all there is.
+      offline.deleted(id)
+      capture.removeConversation(id)
+      return nil
+    }
+    let failed: String
+    switch await transcripts.delete(op) {
+    case .deleted:
+      offline.deleted(id)
+      capture.removeConversation(id)
+      return nil
+    case .notFound:
+      offline.deleted(id)
+      capture.removeConversation(id)
+      return String(
+        localized:
+          "The server didn’t find it, maybe it was already deleted: I’ve removed it from this phone."
+      )
+    case .stillOpen where offline.hasPieces(of: id):
+      // The server keeps it open until its last piece arrives: they go, and the deletion
+      // follows them.
+      offline.deleteWhenSent(id)
+      return String(
+        localized:
+          "The server keeps it open until the rest of its audio arrives from the phone: I’ll delete it as soon as it’s there."
+      )
+    case .stillOpen:
+      failed = String(localized: "The server is still recording this conversation.")
+    case .failed(let reason):
+      failed = reason
+    }
+    log.record("deleteFailed", "\(id.uuidString): \(failed)")
+    if background {
+      offline.deleteWhenSent(id)
+    } else {
+      offline.deletionFailed(id)
+    }
+    return String(localized: "I didn’t delete it. \(failed) Try again later.")
+  }
+
+  /// Resumes the deletions on the server a launch left halfway, and those whose pieces are now
+  /// all on the server.
+  private func resumeDeletions() {
+    for due in offline.deletionsDue
+    where !(due.afterPieces && offline.hasPieces(of: due.conversation)) {
+      Task { _ = await deleteEverywhere(due.conversation, background: true) }
+    }
   }
 
   /// Reads the transcripts that are due, now: a conversation page opened.
@@ -652,6 +724,7 @@ final class AppModel {
     if demo == nil {
       transcripts.poke()
       offline.poke()
+      resumeDeletions()
     }
     Task { await refreshNotificationStatus() }
   }

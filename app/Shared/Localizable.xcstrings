@@ -1532,6 +1532,16 @@
         }
       }
     },
+    "I didn’t delete it. The phone can’t save its list of pieces. Try again later." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non l’ho eliminata. Il telefono non riesce a salvare l’elenco dei pezzi. Riprova più tardi."
+          }
+        }
+      }
+    },
     "I looked for %lld seconds. It’s usually one of these three things." : {
       "localizations" : {
         "en" : {
@@ -2358,6 +2368,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Oggi non c’è ancora niente di chiuso. La conversazione in corso entra nell’elenco quando la chiudi: tocca due volte il ciondolo."
+          }
+        }
+      }
+    },
+    "Nothing of it is on the server yet: deleting it drops its audio from the phone. If you remove it from this phone only, its audio still goes to the server." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sul server non c’è ancora niente: eliminandola, il suo audio sparisce dal telefono. Togliendola solo da questo telefono, il suo audio va comunque al server."
           }
         }
       }
@@ -3954,6 +3974,16 @@
         }
       }
     },
+    "The audio and the transcript disappear from the server, and what still waits on the phone is dropped. If you remove it from this phone only, everything stays on the server, and the audio still on the phone goes there too." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dal server spariscono audio e trascrizione, e quello che aspetta ancora sul telefono si butta. Togliendola solo da questo telefono, sul server resta tutto, e ci va anche l’audio ancora sul telefono."
+          }
+        }
+      }
+    },
     "The audio and the transcript disappear from the server. If you remove it from this phone only, everything stays on the server." : {
       "localizations" : {
         "it" : {
@@ -4580,6 +4610,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Il server non risponde: l’audio degli ultimi %@ aspetta sul telefono e parte da solo quando torna in linea."
+          }
+        }
+      }
+    },
+    "The server keeps it open until the rest of its audio arrives from the phone: I’ll delete it as soon as it’s there." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il server la tiene aperta finché non arriva dal telefono il resto del suo audio: la elimino appena è arrivato."
           }
         }
       }

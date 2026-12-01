@@ -75,8 +75,12 @@ final class OfflineSync {
   private var readFrom: UInt64?
   private var lastWrite: UInt64 = 0
   private var uploadTask: Task<Void, Never>?
-  /// The conversation of the piece on its way to the server.
-  private var uploading: UUID?
+  /// The piece on its way to the server: its conversation and its upload, which a deletion of
+  /// that conversation waits for.
+  private var inFlight: (conversation: UUID?, task: Task<Bool, Never>)?
+  /// Called when a conversation to delete once its pieces are on the server has its last one
+  /// there.
+  var onDeleteDue: ((UUID) -> Void)?
   /// Wakes the queue when a held piece's conversation stops going, and after a failure.
   private var wakeTask: Task<Void, Never>?
   private var retryTask: Task<Void, Never>?
@@ -586,7 +590,6 @@ final class OfflineSync {
     uploadTask = Task { [weak self] in
       await self?.uploadAll()
       self?.uploadTask = nil
-      self?.uploading = nil
       self?.scheduleWake()
       // A long memory is read in chunks: the next one waits for this one's pieces.
       self?.startReadIfDue()
@@ -597,7 +600,8 @@ final class OfflineSync {
   private func nextUpload() -> PieceUpload? {
     let going = Set(capture.going.keys)
     return PieceQueue.next(
-      manifest.pieces, targets: manifest.targets(capture.conversations.targets(going: going)),
+      manifest.sendable,
+      targets: manifest.targets(capture.conversations.targets(going: going)),
       serverPieces: serverInfo.supports(.pieces))
   }
 
@@ -612,8 +616,11 @@ final class OfflineSync {
       let waiting = manifest.pieces.filter { $0.state == .pending && $0.origin == .offline }
         .reduce(0) { $0 + $1.seconds }
       if waiting > 0 { activity = .sending(done: sentMemory, total: sentMemory + waiting) }
-      uploading = piece.conversation
-      guard await upload(piece, next) else { break }
+      let task = Task { await self.upload(piece, next) }
+      inFlight = (piece.conversation, task)
+      let sent = await task.value
+      inFlight = nil
+      guard sent else { break }
       if piece.origin == .offline { sentMemory += piece.seconds }
     }
     if case .sending = activity { activity = .idle }
@@ -767,13 +774,16 @@ final class OfflineSync {
     }
     failures = 0
     problem = nil
-    // Removed while it was on its way: the user wants nothing more of that conversation here.
-    if manifest.isRemoved(piece.conversation) {
+    // Removed from the phone: the user wants nothing more of that conversation shown here.
+    if manifest.isHidden(piece.conversation) {
       log.record("offlineSentRemoved", piece.key)
     } else {
       capture.confirmPiece(
         piece, submission: answer.submission, continued: answer.continued,
         delivered: piece.conversation.map { id in !hasPieces(of: id) } ?? true)
+    }
+    if let id = piece.conversation, manifest.removal(id) == .deleteWhenSent, !hasPieces(of: id) {
+      onDeleteDue?(id)
     }
     if let error = Self.removeFile(audioURL(piece.id)) {
       log.record("offlineDeleteFailed", "\(piece.key), \(error)")
@@ -858,10 +868,34 @@ final class OfflineSync {
     delete(piece, reason: "deleted by the user")
   }
 
-  /// The user deleted or removed a conversation: its pieces on the phone go, files too, and
-  /// none of it is sent afterwards. Returns once a piece of it already on its way has its
-  /// answer, so a deletion on the server comes after it.
-  func removeConversation(_ id: UUID) async {
+  // MARK: Removing
+
+  /// The user removed a conversation from this phone only: its pieces still go to the server,
+  /// since the user did not ask for its audio to go, and nothing of it shows here again.
+  @discardableResult
+  func removeFromPhone(_ id: UUID) -> Bool {
+    let saved = commit { $0.mark(id, .phoneOnly, at: Date()) }
+    log.record("offlineConversationRemoved", "\(id.uuidString), from the phone, its pieces go on")
+    return saved
+  }
+
+  /// A deletion on the server starts: the conversation's pieces stop going, and once the piece
+  /// of it on its way, if any, has its answer, the server has all it will get of it before the
+  /// deletion. False when this could not be saved: nothing is deleted then.
+  func startDeleting(_ id: UUID) async -> Bool {
+    guard commit({ $0.mark(id, .deleting, at: Date()) }) else { return false }
+    if let flight = inFlight, flight.conversation == id { _ = await flight.task.value }
+    return true
+  }
+
+  /// The submission the manifest knows for a conversation.
+  func submission(of id: UUID) -> Submission? {
+    manifest.link(id)?.submission
+  }
+
+  /// The deletion on the server went through, or the server has nothing of the conversation:
+  /// its pieces go, files too, and later ones are refused.
+  func deleted(_ id: UUID) {
     var gone: [Piece] = []
     guard commit({ gone = $0.remove(conversation: id, at: Date()) }) else {
       log.record("offlineDeleteFailed", "\(id.uuidString): the manifest could not be saved")
@@ -873,7 +907,26 @@ final class OfflineSync {
       }
     }
     log.record("offlineConversationRemoved", "\(id.uuidString), \(gone.count) pieces deleted")
-    if uploading == id, let task = uploadTask { await task.value }
+  }
+
+  /// The server holds the conversation open until its last piece arrives: the pieces go, and
+  /// the deletion follows them (`onDeleteDue`).
+  func deleteWhenSent(_ id: UUID) {
+    commit { $0.mark(id, .deleteWhenSent, at: Date()) }
+    log.record("offlineDeleteLater", "\(id.uuidString), once its pieces are on the server")
+    startUploads()
+  }
+
+  /// The deletion on the server did not go through: the conversation is as it was, and its
+  /// pieces go again.
+  func deletionFailed(_ id: UUID) {
+    commit { $0.unmark(id) }
+    startUploads()
+  }
+
+  /// The deletions on the server still to do, and whether each waits for its pieces.
+  var deletionsDue: [(conversation: UUID, afterPieces: Bool)] {
+    manifest.deletionsDue.map { ($0.conversation, $0.how == .deleteWhenSent) }
   }
 
   /// The reason in an error answer, `{"error": {"message": …}}`.

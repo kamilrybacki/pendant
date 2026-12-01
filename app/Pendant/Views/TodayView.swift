@@ -393,6 +393,14 @@ struct ConversationView: View {
 
   /// What each choice does, or why only the phone is offered.
   private func deleteMessage(_ c: Conversation) -> LocalizedStringResource {
+    if model.canDeleteOnServer(c), !model.reachedServer(c) {
+      return
+        "Nothing of it is on the server yet: deleting it drops its audio from the phone. If you remove it from this phone only, its audio still goes to the server."
+    }
+    if model.canDeleteOnServer(c), model.audioWaits(c) {
+      return
+        "The audio and the transcript disappear from the server, and what still waits on the phone is dropped. If you remove it from this phone only, everything stays on the server, and the audio still on the phone goes there too."
+    }
     if model.canDeleteOnServer(c) {
       return
         "The audio and the transcript disappear from the server. If you remove it from this phone only, everything stays on the server."

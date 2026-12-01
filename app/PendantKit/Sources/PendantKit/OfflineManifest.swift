@@ -159,15 +159,40 @@ public struct OfflineManifest: Codable, Equatable, Sendable {
     }
   }
 
-  /// A conversation the user deleted or removed from the phone: none of its pieces is kept or
-  /// sent afterwards, also one read later from the pendant's memory.
+  /// A conversation the user deleted or removed from the phone, and where that stands. What
+  /// the server never confirmed is dropped only when the user asked for it to go from the
+  /// server too and the server has nothing of it, or has deleted it.
   public struct Removed: Codable, Equatable, Sendable {
-    public let conversation: UUID
-    public let at: Date
+    /// Where the removal stands.
+    public enum How: String, Codable, Sendable {
+      /// Deleted everywhere: its pieces are gone, and later ones are refused.
+      case deleted
+      /// Removed from the phone only: its pieces still go to the server, and nothing of it
+      /// shows on the phone again.
+      case phoneOnly
+      /// Being deleted on the server: its pieces wait, so none lands after the deletion.
+      case deleting
+      /// To delete on the server once its last piece is there: the server holds it open until
+      /// then, and refuses the deletion.
+      case deleteWhenSent
+    }
 
-    public init(conversation: UUID, at: Date) {
+    public let conversation: UUID
+    public var at: Date
+    public var how: How
+
+    public init(conversation: UUID, at: Date, how: How = .deleted) {
       self.conversation = conversation
       self.at = at
+      self.how = how
+    }
+
+    /// An entry written before removals had their state was a deletion everywhere.
+    public init(from decoder: Decoder) throws {
+      let c = try decoder.container(keyedBy: CodingKeys.self)
+      conversation = try c.decode(UUID.self, forKey: .conversation)
+      at = try c.decode(Date.self, forKey: .at)
+      how = try c.decodeIfPresent(String.self, forKey: .how).flatMap(How.init) ?? .deleted
     }
   }
 
@@ -232,27 +257,69 @@ public struct OfflineManifest: Codable, Equatable, Sendable {
     }
   }
 
-  /// Whether the user deleted or removed a conversation.
+  /// Whether a conversation was deleted everywhere: its pieces are refused.
   public func isRemoved(_ conversation: UUID?) -> Bool {
-    guard let conversation else { return false }
-    return removed.contains { $0.conversation == conversation }
+    removal(conversation) == .deleted
   }
 
-  /// The user deleted or removed a conversation: its pieces leave the manifest, and the ones
-  /// that come later are refused. Returns the pieces taken out, whose audio files go too.
+  /// Where the removal of a conversation stands, nil when it was not removed.
+  public func removal(_ conversation: UUID?) -> Removed.How? {
+    guard let conversation else { return nil }
+    return removed.last { $0.conversation == conversation }?.how
+  }
+
+  /// Whether a confirmed piece of the conversation must leave the phone's conversations as
+  /// they are: the user removed it from them.
+  public func isHidden(_ conversation: UUID?) -> Bool {
+    [.deleted, .phoneOnly].contains(removal(conversation))
+  }
+
+  /// The pieces the queue may send: all those waiting but the ones of a conversation being
+  /// deleted on the server.
+  public var sendable: [Piece] {
+    let deleting = Set(removed.filter { $0.how == .deleting }.map(\.conversation))
+    return pieces.filter { $0.conversation.map { !deleting.contains($0) } ?? true }
+  }
+
+  /// The conversations whose deletion on the server is still to do.
+  public var deletionsDue: [Removed] {
+    removed.filter { $0.how == .deleting || $0.how == .deleteWhenSent }
+  }
+
+  /// Records where the removal of a conversation stands.
+  public mutating func mark(_ conversation: UUID, _ how: Removed.How, at date: Date) {
+    if let i = removed.lastIndex(where: { $0.conversation == conversation }) {
+      removed[i].how = how
+      removed[i].at = date
+    } else {
+      removed.append(Removed(conversation: conversation, at: date, how: how))
+    }
+  }
+
+  /// A deletion on the server did not go through: the conversation is as it was, and its pieces
+  /// go again.
+  public mutating func unmark(_ conversation: UUID) {
+    removed.removeAll { $0.conversation == conversation }
+  }
+
+  /// The conversation is deleted everywhere: its pieces leave the manifest, and the ones that
+  /// come later are refused. Returns the pieces taken out, whose audio files go too.
   public mutating func remove(conversation: UUID, at date: Date) -> [Piece] {
     let gone = pieces.filter { $0.conversation == conversation }
     pieces.removeAll { $0.conversation == conversation }
-    if !isRemoved(conversation) { removed.append(Removed(conversation: conversation, at: date)) }
+    mark(conversation, .deleted, at: date)
     return gone
   }
 
-  /// Forgets the removed conversations older than `removedDays`, and the links not touched for
-  /// as long whose conversation has no piece left.
+  /// Forgets the removals older than `removedDays` that have nothing left to do, and the links
+  /// not touched for as long whose conversation has no piece left.
   public mutating func pruneRemoved(now: Date) {
     let limit = now.addingTimeInterval(-Double(Self.removedDays) * 86400)
-    removed.removeAll { $0.at < limit }
     let waiting = Set(pieces.compactMap(\.conversation))
+    removed.removeAll {
+      $0.at < limit && [.deleted, .phoneOnly].contains($0.how)
+        && !waiting.contains($0.conversation)
+    }
     links.removeAll { $0.updated < limit && !waiting.contains($0.conversation) }
   }
 
