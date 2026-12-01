@@ -89,8 +89,10 @@ A server that sends no `Hello` speaks the base only. The app keeps the last `Hel
 and shows the version in Settings, Server.
 
 **Over HTTP**: a server may also answer `GET /api/audio-stream/hello`, same token, with the same
-JSON. The app asks there first, so it learns the additions without opening a conversation; a
-`404` means the `Hello` comes only on the WebSocket.
+JSON. The app asks there first, so it learns the additions without opening a conversation.
+Any answer other than a `200` with the `Hello` in it means the `Hello` comes only on the
+WebSocket: a server without the route may answer 404, 401 from its authentication layer, or a
+web page, and the app reads nothing into it.
 
 ## `submission`: results back
 

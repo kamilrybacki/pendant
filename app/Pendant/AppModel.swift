@@ -531,6 +531,8 @@ final class AppModel {
     hello.onOutcome = { [weak self] outcome in
       switch outcome {
       case .answered: self?.health.reached()
+      // No Hello over HTTP says nothing about the server: the stream will tell.
+      case .absent: break
       case .failed(let why): self?.health.failed(why, audioWaits: false, keptFor: 0)
       }
     }

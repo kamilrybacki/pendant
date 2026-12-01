@@ -6,15 +6,19 @@ import PendantKit
 /// conversation travels in pieces is decided by them.
 ///
 /// It asks at launch and when the credentials change, and again after a failure, waiting longer
-/// each time up to `helloRetryMax`. A `404` means the server introduces itself only on the
-/// WebSocket: nothing more to ask. While the server cannot be reached the app keeps the last
-/// `Hello` it stored.
+/// each time up to `helloRetryMax`. Only a `200` with a `Hello` in it is an answer; any other
+/// answer means the server introduces itself only on the WebSocket, and says nothing about the
+/// token or the server's health: a server without this route answers 401 from its
+/// authentication layer (Nexus before `pieces`), 404, or a web page. While the server cannot be
+/// reached the app keeps the last `Hello` it stored.
 @MainActor
 final class HelloClient {
   /// What the attempt found.
   enum Outcome: Equatable {
-    /// The server answered with its `Hello`, or said it gives it only on the WebSocket.
+    /// The server answered with its `Hello`.
     case answered
+    /// The server has no `Hello` over HTTP: it gives it only on the WebSocket.
+    case absent
     /// The server could not be asked, or answered in a way the probe classifies.
     case failed(ServerProbeOutcome)
   }
@@ -68,8 +72,8 @@ final class HelloClient {
       switch status {
       case 200:
         guard let info = ServerInfo.hello(body: data) else {
-          log.record("helloHTTP", "200 without a Hello")
-          return .failed(.protocolMismatch)
+          log.record("helloHTTP", "200 without a Hello: it comes only on the stream")
+          return .absent
         }
         log.record(
           "helloHTTP",
@@ -77,12 +81,12 @@ final class HelloClient {
             + info.features.sorted().joined(separator: " "))
         onHello?(info)
         return .answered
-      case 404:
-        log.record("helloHTTP", "404: the Hello comes only on the stream")
-        return .answered
-      default:
+      case 500...599:
         log.record("helloHTTP", "HTTP \(status)")
-        return .failed(ServerProbeOutcome.classify(httpStatus: status))
+        return .failed(.unreachable)
+      default:
+        log.record("helloHTTP", "HTTP \(status): the Hello comes only on the stream")
+        return .absent
       }
     } catch {
       if Task.isCancelled { return .answered }
