@@ -201,7 +201,7 @@ which on iOS replaced the Flutter plugin.
 |---|---|
 | Connection | CoreBluetooth in the background, state restoration after iOS kills the app, reconnection with backoff, reading version and features, writing the time |
 | Audio | Frame reassembly, lost packet count, Opus decoding to PCM |
-| Forwarding | WebSocket to `audio_stream`, one connection per conversation, on-disk queue when the network is down |
+| Forwarding | WebSocket to `audio_stream`, one connection per conversation, a queue in memory when the network is down (`FrameSpool`: lost if the app dies) |
 | Storage | Reads offline audio in chunks, saves each chunk as pieces on the phone (the last one kept aside to go on in the next chunk), checks each for speech (holding those without it only when set to), sends a piece cut only for its length as `continues` of the one before, advances the pendant's pointer past what is saved; or keeps or clears it, by the policy |
 | Gestures | Gesture recognition from firmware events, gesture-action map from the configuration |
 | Conversations | On-phone log of the conversations that went through here (start, end, state, bookmarks), 30 days, no audio |
@@ -260,7 +260,7 @@ Each copy is deleted only when the next one is confirmed. No exceptions for conv
 |---|---|
 | Pendant storage | The bytes reach a file on the phone. The firmware frees what it has sent, every couple of seconds of a read, and refuses to send it again: so every byte is written as it arrives, and a read cut short, even by the app being killed, is cut into pieces from that file at the next connection. A read is the only exposure: if the app dies mid-read and iOS keeps the connection, the firmware streams the rest into nothing, so every connection first stops any read and waits for its data to go quiet. The last piece of a read waits in a file of its own until the next read continues it |
 | Offline pieces on the phone | The server confirmed the piece (200 or 201): until then it is an Ogg file in the manifest, sent again with the same idempotency key |
-| App queue | The frame has been sent on the connection to the server. Beyond the configured capacity (30 minutes by default) the oldest audio is lost, and the app reports it |
+| App queue | The frame has been sent on the connection to the server. The queue is in memory (`FrameSpool`): if the app dies, what it holds is lost. Beyond the configured capacity (30 minutes by default) the oldest audio is lost, and the app reports it |
 | In-memory piece on Nexus | Every 30 s it goes to media (`audio_stream` behaviour) |
 
 The state that tracks this custody (the offline manifest, the conversations, the away log)
