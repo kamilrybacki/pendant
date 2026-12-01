@@ -57,6 +57,13 @@ final class OfflineSync {
   private var readFrom: UInt64?
   private var lastWrite: UInt64 = 0
   private var uploadTask: Task<Void, Never>?
+  /// The conversation of the piece on its way to the server.
+  private var uploading: UUID?
+  /// Wakes the queue when a held piece's conversation stops going, and after a failure.
+  private var wakeTask: Task<Void, Never>?
+  private var retryTask: Task<Void, Never>?
+  /// Uploads failed in a row: each waits longer before the next try.
+  private var failures = 0
   /// A read is being cut into pieces and checked for speech, off the main thread.
   private var planning = false
   private static let timeout: TimeInterval = 120
@@ -101,6 +108,9 @@ final class OfflineSync {
 
   /// Looks again: the ring was reported, the server introduced itself, recording stopped.
   func poke() {
+    let removed = manifest.removed.count
+    manifest.pruneRemoved(now: Date())
+    if manifest.removed.count != removed { save() }
     purgeSpeechless()
     recoverRead()
     startReadIfDue()
@@ -240,18 +250,22 @@ final class OfflineSync {
     var data = Data(raw.prefix(Int(read) * size))
     var first = readStart
     var parts: [Part] = []
+    var carriedConversation: UUID?
     if let carry = manifest.carry, let carried = try? Data(contentsOf: Self.carryURL(carry)) {
       if carry.from + UInt64(carried.count / size) == readStart {
         data = carried + data
         first = carry.from
+        carriedConversation = carry.conversation
       } else {
         // The memory moved past the kept tail (a few packets lost): it closes on its own.
-        parts.append(Part(data: carried, first: carry.from, holdTail: false))
+        parts.append(
+          Part(data: carried, first: carry.from, holdTail: false, carried: carry.conversation))
       }
     }
     let cursor = complete ? max(readEnd, readStart + read) : readStart + read
     // With more memory to read, the last piece may go on in the next read: it waits here.
-    parts.append(Part(data: data, first: first, holdTail: cursor < lastWrite))
+    parts.append(
+      Part(data: data, first: first, holdTail: cursor < lastWrite, carried: carriedConversation))
     plan(parts, cursor: cursor, advance: read > 0)
   }
 
@@ -262,21 +276,31 @@ final class OfflineSync {
       let carried = try? Data(contentsOf: Self.carryURL(carry))
     else { return }
     plan(
-      [Part(data: carried, first: carry.from, holdTail: false)],
+      [Part(data: carried, first: carry.from, holdTail: false, carried: carry.conversation)],
       cursor: manifest.cursor ?? carry.from, advance: false)
   }
 
-  /// Packets to cut into pieces: the bytes from `first`, and whether to keep the last piece.
+  /// Packets to cut into pieces: the bytes from `first`, whether to keep the last piece, and the
+  /// conversation its first piece goes on in, when it starts with a tail cut for length.
   private struct Part: Sendable {
     let data: Data
     let first: UInt64
     let holdTail: Bool
+    let carried: UUID?
   }
 
-  /// The pieces of a part and their seconds of speech, and the first packet of the kept tail.
-  private typealias Judged = (
-    pieces: [(piece: OfflinePiece, speech: SpeechCheck.Reading?)], tail: UInt64?
-  )
+  /// A piece of a part, its conversation, whether it fills one already going (the one a
+  /// disconnection cut, or the one it was cut from for its length), and its seconds of speech.
+  private struct JudgedPiece: Sendable {
+    let piece: OfflinePiece
+    let conversation: UUID
+    let fills: Bool
+    let speech: SpeechCheck.Reading?
+  }
+
+  /// The pieces of a part, and the first packet of the kept tail with the conversation it goes
+  /// on in.
+  private typealias Judged = (pieces: [JudgedPiece], tail: UInt64?, tailConversation: UUID?)
 
   /// Cuts packets into pieces, checks them for speech off the main thread, then keeps on the
   /// phone what goes to the server, the tail held for the next read, and the new cursor.
@@ -308,23 +332,35 @@ final class OfflineSync {
     }
   }
 
-  /// The pieces of a read and, for those that would go to the server, their seconds of speech;
-  /// with `holdTail`, the last piece is left out and its first packet returned.
+  /// The pieces of a read with their conversations and, for those that would go to the server,
+  /// their seconds of speech; with `holdTail`, the last piece is left out and its first packet
+  /// returned, with its conversation when it goes on from the piece before.
   nonisolated private static func judge(
     _ part: Part, _ away: AwayLog, _ config: Configuration, _ serverMax: Double?
   ) -> Judged {
     var pieces = OfflinePlan.pieces(
       StoredPackets.parse(part.data, firstSeq: part.first), away: away, config: config,
       serverMax: serverMax)
-    let tail = part.holdTail ? pieces.popLast()?.seqFirst : nil
-    return (
-      pieces.map { p in
-        guard p.action != .discard, config.offlineMinSpeech > 0 else { return (p, nil) }
-        return (
-          p, SpeechCheck.reading(frames: p.frames, confidence: config.offlineSpeechConfidence)
-        )
-      }, tail
-    )
+    var ids = OfflinePlan.conversations(of: pieces, carried: part.carried)
+    func follows(_ i: Int) -> Bool { pieces[i].followsPrevious || (i == 0 && part.carried != nil) }
+    var tail: UInt64?
+    var tailConversation: UUID?
+    if part.holdTail, let last = pieces.indices.last {
+      tail = pieces[last].seqFirst
+      tailConversation = follows(last) ? ids[last] : nil
+      pieces.removeLast()
+      ids.removeLast()
+    }
+    let judged = pieces.indices.map { i in
+      let p = pieces[i]
+      let cut: Bool =
+        if case .send(let c, let id) = p.action { c != nil || id != nil } else { false }
+      let speech =
+        p.action == .discard || config.offlineMinSpeech == 0
+        ? nil : SpeechCheck.reading(frames: p.frames, confidence: config.offlineSpeechConfidence)
+      return JudgedPiece(piece: p, conversation: ids[i], fills: cut || follows(i), speech: speech)
+    }
+    return (judged, tail, tailConversation)
   }
 
   private func keep(
@@ -337,7 +373,8 @@ final class OfflineSync {
       guard let tail = result.tail else { continue }
       let tailData = Data(part.data.dropFirst(Int(tail - part.first) * StoredPackets.packetBytes))
       // A new file each time: the old tail stays valid until the manifest names the new one.
-      let carry = Carry(from: tail, file: "carry-\(UUID().uuidString).bin")
+      let carry = Carry(
+        from: tail, file: "carry-\(UUID().uuidString).bin", conversation: result.tailConversation)
       do {
         try tailData.write(to: Self.carryURL(carry), options: .atomic)
         manifest.carry = carry
@@ -346,8 +383,9 @@ final class OfflineSync {
         log.record("offlineSaveFailed", error.localizedDescription)
         store(
           Self.judge(
-            Part(data: tailData, first: tail, holdTail: false), capture.away, capture.config,
-            server().offlineMaxSeconds
+            Part(
+              data: tailData, first: tail, holdTail: false, carried: result.tailConversation),
+            capture.away, capture.config, server().offlineMaxSeconds
           ).pieces, app: "app \(Self.appState)")
       }
     }
@@ -366,24 +404,21 @@ final class OfflineSync {
     if uploadTask == nil { startReadIfDue() }
   }
 
-  /// Keeps the pieces that go to the server or to the user as Ogg files in the manifest, and
-  /// deletes those recorded in pause. One without speech is sent unless the configuration
-  /// holds it, and never held when it fills a live conversation (DECISIONS 2026-12-01,
-  /// "Speech check on offline audio").
-  private func store(
-    _ pieces: [(piece: OfflinePiece, speech: SpeechCheck.Reading?)], app: String
-  ) {
+  /// Keeps the pieces that go to the server or to the user as Ogg files in the manifest, each
+  /// with its conversation, and deletes those recorded in pause and those of a conversation the
+  /// user removed. One without speech is sent unless the configuration holds it, and never held
+  /// when it fills a conversation (DECISIONS 2026-12-01, "Speech check on offline audio").
+  private func store(_ pieces: [JudgedPiece], app: String) {
     let config = capture.config
     let device = link.pendantID ?? "pendant"
-    // The key of the piece just kept, for the one that goes on from it.
-    var previous: String?
-    for (p, speech) in pieces {
-      let follows = p.followsPrevious ? previous : nil
-      previous = nil
+    for judged in pieces {
+      let p = judged.piece
+      let speech = judged.speech
       let continuesID: String? = if case .send(let c, _) = p.action { c } else { nil }
-      // A piece recorded while a live conversation was cut, or going on from one being sent,
-      // is part of a real conversation: the filter is for junk ones, not for its seconds.
-      let fills = continuesID != nil || follows != nil
+      // A piece recorded while a live conversation was cut, or going on from one cut only for
+      // its length, is part of a real conversation: the filter is for junk ones, not for its
+      // seconds.
+      let fills = judged.fills
       let silent = speech.map { $0.judged && $0.seconds < config.offlineMinSpeech } ?? false
       let hold = silent && config.offlineSpeechless == .hold && !fills
       if let speech {
@@ -398,6 +433,10 @@ final class OfflineSync {
         log.record("offlineDeleted", "\(p.seqFirst)-\(p.seqLast), no speech")
         continue
       }
+      if p.action != .discard, manifest.isRemoved(judged.conversation) {
+        log.record("offlineDeleted", "\(p.seqFirst)-\(p.seqLast), its conversation was removed")
+        continue
+      }
       switch p.action {
       case .discard:
         manifest.deletedSeconds += p.seconds
@@ -410,13 +449,12 @@ final class OfflineSync {
           seqFirst: p.seqFirst, seqLast: p.seqLast, startedAt: p.startedAt, endedAt: p.endedAt,
           seconds: p.seconds,
           spans: p.spans.map { Piece.Span(at: $0.at, frames: $0.frames.count) },
-          continues: continuesID, after: follows,
+          conversation: judged.conversation, origin: .offline, continues: continuesID,
           state: hold ? .speechless : p.action == .ask ? .asking : .pending, attempts: 0,
           keptAt: hold ? Date() : nil)
         do {
           try OggOpus.file(frames: p.frames).write(to: audioURL(piece.id), options: .atomic)
           manifest.pieces.append(piece)
-          if piece.state == .pending { previous = piece.key }
         } catch {
           log.record("offlineSaveFailed", error.localizedDescription)
         }
@@ -426,38 +464,99 @@ final class OfflineSync {
 
   // MARK: Uploading
 
-  private func startUploads() {
-    guard uploadTask == nil, serverTakesOffline,
-      manifest.pieces.contains(where: { $0.state == .pending })
-    else { return }
+  /// Sends what is due now, unless an upload is already running.
+  func startUploads() {
+    guard uploadTask == nil, serverTakesOffline, nextUpload() != nil else {
+      scheduleWake()
+      return
+    }
+    retryTask?.cancel()
+    retryTask = nil
     uploadTask = Task { [weak self] in
       await self?.uploadAll()
       self?.uploadTask = nil
+      self?.uploading = nil
+      self?.scheduleWake()
       // A long memory is read in chunks: the next one waits for this one's pieces.
       self?.startReadIfDue()
     }
   }
 
+  /// The piece to send now and what it carries (`PieceQueue`, PendantKit, tested).
+  private func nextUpload() -> PieceUpload? {
+    let going = Set(capture.going.keys)
+    return PieceQueue.next(
+      manifest.pieces, targets: capture.conversations.targets(going: going),
+      serverPieces: server().supports(.pieces))
+  }
+
+  /// Sends the pieces one at a time, in the order the queue decides, until none is due or one
+  /// fails: pieces kept meanwhile join the run.
   private func uploadAll() async {
-    let queue = manifest.pieces.filter { $0.state == .pending }
-    for (n, piece) in queue.enumerated() {
-      guard !Task.isCancelled else { break }
-      activity = .sending(index: n + 1, count: queue.count)
-      guard await upload(piece) else { break }
+    var sent = 0
+    while !Task.isCancelled, serverTakesOffline, let next = nextUpload(),
+      let piece = manifest.pieces.first(where: { $0.id == next.piece })
+    {
+      let waiting = manifest.pieces.filter { $0.state == .pending }.count
+      activity = .sending(index: sent + 1, count: sent + waiting)
+      uploading = piece.conversation
+      guard await upload(piece, next) else { break }
+      sent += 1
     }
     if case .sending = activity { activity = .idle }
   }
 
+  /// Wakes the queue when a conversation still going stops going by itself: a recording cut by
+  /// a disconnection that did not resume within the grace. Its last piece, held so far, closes
+  /// it then.
+  private func scheduleWake() {
+    wakeTask?.cancel()
+    let now = Date()
+    let held = Set(manifest.pieces.filter { $0.state == .pending }.compactMap(\.conversation))
+    guard
+      let until = capture.going.filter({ held.contains($0.key) && $0.value > now })
+        .map(\.value).min(), until < .distantFuture
+    else { return }
+    wakeTask = Task { [weak self] in
+      try? await Task.sleep(for: .seconds(until.timeIntervalSinceNow + 1))
+      guard !Task.isCancelled else { return }
+      self?.startUploads()
+    }
+  }
+
+  /// Tries again after a failed upload, waiting longer each time up to the configured ceiling.
+  private func retryLater(after seconds: Double? = nil) {
+    retryTask?.cancel()
+    let delay =
+      seconds
+      ?? reconnectDelay(attempt: failures, maximum: capture.config.reconnectMaxDelay)
+    failures += 1
+    retryTask = Task { [weak self] in
+      try? await Task.sleep(for: .seconds(delay))
+      guard !Task.isCancelled else { return }
+      self?.retryTask = nil
+      self?.startUploads()
+    }
+  }
+
   /// Sends one piece; false when it failed and the rest should wait.
-  private func upload(_ piece: Piece) async -> Bool {
+  private func upload(_ piece: Piece, _ decision: PieceUpload) async -> Bool {
     guard let credentials = Credentials.load(), let base = credentials.httpBase,
       let url = URL(
         string: server().offlineURL ?? ServerInfo.defaultOfflinePath, relativeTo: base)?
-        .absoluteURL,
-      let audio = try? Data(contentsOf: audioURL(piece.id))
+        .absoluteURL
     else {
       fail(piece, String(localized: "No server set up."))
       return false
+    }
+    let audio: Data
+    do {
+      audio = try Data(contentsOf: audioURL(piece.id))
+    } catch {
+      // Its audio is gone from the phone: sending it again cannot work.
+      log.record("offlineAudioMissing", "\(piece.key), \(error.localizedDescription)")
+      reject(piece, String(localized: "Its audio is no longer on the phone."))
+      return true
     }
     let boundary = "pendant-\(piece.id.uuidString)"
     var request = credentials.get(url, timeout: Self.timeout)
@@ -466,12 +565,16 @@ final class OfflineSync {
     request.setValue(
       "multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
     request.httpBody = Self.body(
-      piece, audio: audio, boundary: boundary, device: link.pendantID,
-      language: capture.config.language)
+      piece, continues: decision.continues, more: decision.more, audio: audio,
+      boundary: boundary, device: link.pendantID, language: capture.config.language)
     do {
       let (data, response) = try await session.data(for: request)
       let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-      log.record("offlineUpload", "\(piece.key), HTTP \(status)")
+      log.record(
+        "offlineUpload",
+        "\(piece.key), HTTP \(status)"
+          + (decision.more.map { ", more \($0)" } ?? "")
+          + (decision.continues.map { ", continues \($0)" } ?? ""))
       switch status {
       case 200, 201:
         break
@@ -481,10 +584,7 @@ final class OfflineSync {
           (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After")
           .flatMap(Double.init) ?? capture.config.reconnectMaxDelay
         problem = String(localized: "The server is still working on this piece.")
-        Task { [weak self] in
-          try? await Task.sleep(for: .seconds(wait))
-          self?.startUploads()
-        }
+        retryLater(after: wait)
         return false
       case 413, 422:
         reject(piece, Self.reason(data) ?? String(localized: "The server refused this piece."))
@@ -495,6 +595,7 @@ final class OfflineSync {
           status == 401
             ? String(localized: "The server rejected the token.")
             : String(localized: "The server answered with an error (\(status))."))
+        retryLater()
         return false
       }
       received(Self.answer(data), for: piece)
@@ -502,30 +603,36 @@ final class OfflineSync {
     } catch {
       log.record("offlineUpload", "\(piece.key), \(error.localizedDescription)")
       fail(piece, String(localized: "The server isn’t responding."))
+      retryLater()
       return false
     }
   }
 
-  /// The server took a piece: it becomes a conversation, or more of the one it continues.
+  /// The server took a piece: its conversation takes its submission, or a conversation of the
+  /// memory is made of it (`ConversationLog.confirmed`, PendantKit, tested).
   private func received(_ answer: (submission: Submission?, continued: Bool), for piece: Piece) {
-    if answer.continued, let id = answer.submission?.id,
-      capture.addOfflineSeconds(piece.seconds, toSubmission: id)
-    {
-      log.record("offlineFolded", "\(piece.key) into \(id)")
-    } else {
-      capture.addOfflineConversation(
-        start: piece.startedAt, end: piece.endedAt, submission: answer.submission)
-    }
+    failures = 0
+    let removed = manifest.isRemoved(piece.conversation)
     manifest.pieces.removeAll { $0.id == piece.id }
-    if let id = answer.submission?.id {
-      for i in manifest.pieces.indices where manifest.pieces[i].after == piece.key {
-        manifest.pieces[i].continues = id
-      }
-    }
     manifest.lastSync = Date()
     problem = nil
-    try? FileManager.default.removeItem(at: audioURL(piece.id))
+    if let error = Self.removeFile(audioURL(piece.id)) {
+      log.record("offlineDeleteFailed", "\(piece.key), \(error)")
+    }
     save()
+    // Removed while it was on its way: the user wants nothing more of that conversation here.
+    guard !removed else {
+      log.record("offlineSentRemoved", piece.key)
+      return
+    }
+    capture.confirmPiece(
+      piece, submission: answer.submission, continued: answer.continued,
+      delivered: piece.conversation.map { id in !hasPieces(of: id) } ?? true)
+  }
+
+  /// Whether pieces of a conversation still wait on the phone, to send or to decide.
+  func hasPieces(of conversation: UUID) -> Bool {
+    manifest.pieces.contains { $0.conversation == conversation }
   }
 
   private func fail(_ piece: Piece, _ reason: String) {
@@ -552,6 +659,21 @@ final class OfflineSync {
     delete(piece, reason: "deleted by the user")
   }
 
+  /// The user deleted or removed a conversation: its pieces on the phone go, files too, and
+  /// none of it is sent afterwards. Returns once a piece of it already on its way has its
+  /// answer, so a deletion on the server comes after it.
+  func removeConversation(_ id: UUID) async {
+    let gone = manifest.remove(conversation: id, at: Date())
+    for piece in gone {
+      if let error = Self.removeFile(audioURL(piece.id)) {
+        log.record("offlineDeleteFailed", "\(piece.key), \(error)")
+      }
+    }
+    log.record("offlineConversationRemoved", "\(id.uuidString), \(gone.count) pieces deleted")
+    save()
+    if uploading == id, let task = uploadTask { await task.value }
+  }
+
   /// The reason in an error answer, `{"error": {"message": …}}`.
   static func reason(_ data: Data) -> String? {
     guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -562,16 +684,38 @@ final class OfflineSync {
 
   private func delete(_ piece: Piece, reason: String) {
     manifest.pieces.removeAll { $0.id == piece.id }
-    try? FileManager.default.removeItem(at: audioURL(piece.id))
+    if let error = Self.removeFile(audioURL(piece.id)) {
+      log.record("offlineDeleteFailed", "\(piece.key), \(error)")
+    }
     log.record("offlineDeleted", "\(piece.key), \(reason)")
     save()
   }
 
-  /// The multipart body: the metadata as JSON, then the Ogg Opus audio.
+  /// Removes a file; the error, when there is one other than the file being already gone.
+  private static func removeFile(_ url: URL) -> String? {
+    do {
+      try FileManager.default.removeItem(at: url)
+      return nil
+    } catch CocoaError.fileNoSuchFile {
+      return nil
+    } catch {
+      return error.localizedDescription
+    }
+  }
+
+  /// The multipart body: the metadata as JSON, then the Ogg Opus audio. `more` is left out when
+  /// nil, for a server without `pieces`.
   static func body(
-    _ piece: Piece, audio: Data, boundary: String, device: String?, language: String
+    _ piece: Piece, continues: String?, more: Bool?, audio: Data, boundary: String,
+    device: String?, language: String
   ) -> Data {
     let iso = ISO8601DateFormatter()
+    // Live pieces carry the milliseconds of their frames. A piece of the memory keeps whole
+    // seconds, as it was always sent: a piece sent again with the same key must carry the
+    // same metadata, or the server refuses it.
+    if piece.origin == .live {
+      iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    }
     var meta: [String: Any] = [
       "device": device ?? "pendant",
       "seq_first": piece.seqFirst,
@@ -579,8 +723,9 @@ final class OfflineSync {
       "started_at": iso.string(from: piece.startedAt),
       "ended_at": iso.string(from: piece.endedAt),
       "spans": piece.spans.map { ["at": iso.string(from: $0.at), "frames": $0.frames] },
-      "continues": piece.continues ?? NSNull(),
+      "continues": continues ?? NSNull(),
     ]
+    if let more { meta["more"] = more }
     meta["language"] = language.isEmpty ? NSNull() : language
     let json = (try? JSONSerialization.data(withJSONObject: meta, options: [.sortedKeys])) ?? Data()
     var body = Data()

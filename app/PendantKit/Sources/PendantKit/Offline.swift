@@ -307,6 +307,20 @@ public enum OfflinePlan {
     close()
     return out
   }
+
+  /// The conversation of each piece, in order: the conversation the disconnection cut when the
+  /// piece fills it, the one of the piece before when it was cut from that only for its length,
+  /// `carried` for a first piece that goes on from the tail of the previous read, a new one
+  /// otherwise (DECISIONS 2026-12-01, "Conversations in confirmed pieces").
+  public static func conversations(of pieces: [OfflinePiece], carried: UUID? = nil) -> [UUID] {
+    var out: [UUID] = []
+    for (i, piece) in pieces.enumerated() {
+      let filled: UUID? = if case .send(_, let c) = piece.action { c } else { nil }
+      let previous = i == 0 ? carried : piece.followsPrevious ? out[i - 1] : nil
+      out.append(filled ?? previous ?? UUID())
+    }
+    return out
+  }
 }
 
 /// Opus frames in an Ogg container (RFC 7845), the form servers and ffmpeg read.

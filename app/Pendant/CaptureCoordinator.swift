@@ -19,6 +19,8 @@ final class CaptureCoordinator {
   var onRecordingChanged: ((Bool) -> Void)?
   /// Called when an submission was announced or a conversation closed: a read may be due.
   var onSubmissionsChanged: (() -> Void)?
+  /// Called when a conversation closed or was cut: the last piece it held may go now.
+  var onConversationClosed: (() -> Void)?
   /// The input level in dBFS, measured only while `meterEnabled`.
   private(set) var level: Double = LevelMeter.floor
   /// Since when the recording is paused.
@@ -130,20 +132,38 @@ final class CaptureCoordinator {
     save()
   }
 
-  /// Adds a conversation recorded in the pendant's memory.
-  func addOfflineConversation(start: Date, end: Date, submission: Submission?) {
-    conversations.addOffline(start: start, end: end, submission: submission)
+  /// A piece the server confirmed: its conversation takes the submission, or one of the memory
+  /// is made of it; with `delivered`, the last audio of its conversation is on the server.
+  func confirmPiece(
+    _ piece: OfflineManifest.Piece, submission: Submission?, continued: Bool, delivered: Bool
+  ) {
+    var changed = conversations.confirmed(
+      conversation: piece.conversation, origin: piece.origin, start: piece.startedAt,
+      end: piece.endedAt, seconds: piece.seconds, submission: submission, continued: continued)
+    if delivered, let id = piece.conversation, conversations.conversation(id)?.status == .queued {
+      conversations.delivered(id)
+      changed = true
+    }
+    if !changed {
+      log.record("pieceUnplaced", "\(piece.key): no conversation took it")
+      return
+    }
     save()
     onSubmissionsChanged?()
   }
 
-  /// Records offline audio the server folded into a conversation; false when none has it.
-  @discardableResult
-  func addOfflineSeconds(_ seconds: Double, toSubmission id: String) -> Bool {
-    guard conversations.addOfflineSeconds(seconds, toSubmission: id) else { return false }
-    save()
-    onSubmissionsChanged?()
-    return true
+  /// The conversations still going, with until when: the live one for as long as it lasts
+  /// (`distantFuture`), and one cut by a disconnection until its resume grace ends
+  /// (`CaptureController.resumesUntil`). Their last piece waits for more of them.
+  var going: [UUID: Date] {
+    var out: [UUID: Date] = [:]
+    if let live = conversations.live { out[live.id] = .distantFuture }
+    if let until = controller.resumesUntil(config: config), until > Date(),
+      let cut = conversations.conversations.first, cut.status == .interrupted
+    {
+      out[cut.id] = until
+    }
+    return out
   }
 
   private func saveAway() {
@@ -330,6 +350,7 @@ final class CaptureCoordinator {
         save()
         uplink.stop(graceful: graceful)
         onSubmissionsChanged?()
+        onConversationClosed?()
       case .vibrate(let length):
         link.vibrate(length)
       case .persistPaused(let paused, let since):

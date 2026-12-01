@@ -261,6 +261,8 @@ public struct ServerInfo: Codable, Equatable, Sendable {
     case mark
     /// Receives the audio recorded in the pendant's memory, uploaded with POST.
     case offline
+    /// Receives every conversation in confirmed pieces, as the memory's, with `more`.
+    case pieces
   }
 
   /// The version of the protocol, nil for the base one.

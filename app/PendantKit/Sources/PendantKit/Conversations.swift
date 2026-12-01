@@ -33,6 +33,9 @@ public struct Conversation: Codable, Equatable, Sendable, Identifiable {
   /// The server's submission for it, with the transcript once done; nil when the server
   /// announced none (a server without submissions, or a conversation from before them).
   public var submission: Submission?
+  /// How its audio travels to the server; nil is the stream, as for every conversation before
+  /// `pieces`.
+  public var transport: Transport?
 
   /// Where a conversation's audio came from.
   public enum Origin: String, Codable, Sendable {
@@ -42,8 +45,23 @@ public struct Conversation: Codable, Equatable, Sendable, Identifiable {
     case offline
   }
 
+  /// How a conversation's audio travels to the server (docs/PROTOCOL.md).
+  public enum Transport: String, Codable, Sendable {
+    /// The WebSocket stream of the base protocol, with no confirmation.
+    case stream
+    /// Pieces kept on the phone until the server confirms them (`pieces`).
+    case pieces
+  }
+
   /// Whether it was recorded in the pendant's memory.
   public var isOffline: Bool { origin == .offline }
+
+  /// Whether its audio travels in confirmed pieces.
+  public var travelsInPieces: Bool { transport == .pieces }
+
+  /// Whether the server knows it by the submission of its pieces: a conversation in pieces or
+  /// one from the pendant's memory, whose first piece made it.
+  var madeByPieces: Bool { travelsInPieces || isOffline }
 
   /// A conversation starting now.
   public init(
@@ -77,6 +95,7 @@ public struct Conversation: Codable, Equatable, Sendable, Identifiable {
     origin = try c.decodeIfPresent(String.self, forKey: .origin).flatMap(Origin.init)
     offlineSeconds = try c.decodeIfPresent(Double.self, forKey: .offlineSeconds)
     submission = try c.decodeIfPresent(Submission.self, forKey: .submission)
+    transport = try c.decodeIfPresent(String.self, forKey: .transport).flatMap(Transport.init)
   }
 }
 
@@ -101,13 +120,23 @@ public struct ConversationLog: Codable, Equatable, Sendable {
   /// The conversation in progress, if any.
   public var live: Conversation? { conversations.first { $0.status == .live } }
 
-  /// Opens a conversation; a live one left open (a crash) is closed as interrupted first.
-  public mutating func begin(at date: Date) {
+  /// Opens a conversation that travels by `transport`; a live one left open (a crash) is
+  /// closed as interrupted first. Returns its id.
+  @discardableResult
+  public mutating func begin(at date: Date, transport: Conversation.Transport = .stream) -> UUID {
     for i in conversations.indices where conversations[i].status == .live {
       conversations[i].status = .interrupted
       conversations[i].end = conversations[i].end ?? date
     }
-    conversations.insert(Conversation(start: date), at: 0)
+    var c = Conversation(start: date)
+    c.transport = transport
+    conversations.insert(c, at: 0)
+    return c.id
+  }
+
+  /// The conversation with an id.
+  public func conversation(_ id: UUID) -> Conversation? {
+    conversations.first { $0.id == id }
   }
 
   /// Marks a moment in the live conversation; false when nothing is live.
@@ -144,16 +173,16 @@ public struct ConversationLog: Codable, Equatable, Sendable {
   }
 
   /// Records the submission the server announced when the stream opened: on the live
-  /// conversation, or, when a closed one is still being delivered, on the newest without one.
-  /// A resumed conversation gets the same id again and keeps what it has. Returns whether
-  /// anything changed.
+  /// conversation, or, when a closed one is still being delivered, on the newest streamed one
+  /// without one. A resumed conversation gets the same id again and keeps what it has. Returns
+  /// whether anything changed.
   @discardableResult
   public mutating func attach(submissionID id: String, url: String?, expiresAt: Date? = nil) -> Bool
   {
     if conversations.contains(where: { $0.submission?.id == id }) { return false }
     guard
-      let i = conversations.firstIndex(where: { $0.status == .live })
-        ?? conversations.firstIndex(where: { $0.submission == nil })
+      let i = conversations.firstIndex(where: { $0.status == .live && !$0.travelsInPieces })
+        ?? conversations.firstIndex(where: { $0.submission == nil && !$0.travelsInPieces })
     else { return false }
     conversations[i].submission = Submission(id: id, url: url, expiresAt: expiresAt)
     return true
@@ -195,8 +224,10 @@ public struct ConversationLog: Codable, Equatable, Sendable {
 
   /// Adds a conversation recorded in the pendant's memory, in its place by time.
   @discardableResult
-  public mutating func addOffline(start: Date, end: Date, submission: Submission?) -> UUID {
-    var c = Conversation(start: start, end: end, status: .sent, submission: submission)
+  public mutating func addOffline(
+    id: UUID = UUID(), start: Date, end: Date, submission: Submission?
+  ) -> UUID {
+    var c = Conversation(id: id, start: start, end: end, status: .sent, submission: submission)
     c.origin = .offline
     conversations.append(c)
     conversations.sort { $0.start > $1.start }
@@ -218,6 +249,81 @@ public struct ConversationLog: Codable, Equatable, Sendable {
       conversations[i].submission = Submission(id: op.id, url: op.url, expiresAt: op.expiresAt)
     }
     return true
+  }
+
+  /// What the upload of the pieces needs to know of each conversation: its submission,
+  /// whether it streams, whether it is still going (`going`: the live one, and one cut by a
+  /// disconnection that can still resume by itself).
+  public func targets(going: Set<UUID>) -> [UUID: PieceTarget] {
+    var out: [UUID: PieceTarget] = [:]
+    for c in conversations {
+      out[c.id] = PieceTarget(
+        submission: c.submission?.id, streams: !c.madeByPieces, going: going.contains(c.id))
+    }
+    return out
+  }
+
+  /// A piece the server confirmed (docs/PROTOCOL.md, `offline` and `pieces`): its submission
+  /// becomes the one of the conversation it names when that conversation is known by its
+  /// pieces and has none yet; audio of the pendant's memory folded into another conversation
+  /// counts there; a piece the server could not fold where it was meant to go, and one of a
+  /// conversation the phone no longer has, shows as a conversation of its own. Returns whether
+  /// anything changed.
+  @discardableResult
+  public mutating func confirmed(
+    conversation id: UUID?, origin: Conversation.Origin, start: Date, end: Date,
+    seconds: Double, submission: Submission?, continued: Bool
+  ) -> Bool {
+    if let id, let i = conversations.firstIndex(where: { $0.id == id }) {
+      let c = conversations[i]
+      if c.madeByPieces, c.submission == nil, let submission {
+        conversations[i].submission = submission
+      } else if let submission, submission.id != c.submission?.id {
+        // The server made a new conversation of it: what it continued was gone or expired.
+        return addSeparate(origin: origin, start: start, end: end, submission: submission)
+      } else if continued, submission != nil {
+        // More audio in a conversation the server already had: its transcript changes.
+        if origin == .offline, !c.isOffline {
+          conversations[i].offlineSeconds = (c.offlineSeconds ?? 0) + seconds
+        }
+        if let op = c.submission {
+          conversations[i].submission = Submission(id: op.id, url: op.url, expiresAt: op.expiresAt)
+        }
+      }
+      // The pieces of the memory go up in the order they were recorded: a later one only
+      // carries the end further.
+      if c.isOffline { conversations[i].end = max(c.end ?? end, end) }
+      return true
+    }
+    if continued, let submission, addOfflineSeconds(seconds, toSubmission: submission.id) {
+      return true
+    }
+    guard origin == .offline else { return false }
+    addOffline(id: id ?? UUID(), start: start, end: end, submission: submission)
+    return true
+  }
+
+  /// A conversation of its own for a piece the server did not put where it was meant to go.
+  private mutating func addSeparate(
+    origin: Conversation.Origin, start: Date, end: Date, submission: Submission
+  ) -> Bool {
+    guard !conversations.contains(where: { $0.submission?.id == submission.id }) else {
+      return false
+    }
+    addOffline(start: start, end: end, submission: submission)
+    if origin == .live, let i = conversations.firstIndex(where: { $0.submission == submission }) {
+      conversations[i].origin = nil
+      conversations[i].transport = .pieces
+    }
+    return true
+  }
+
+  /// A closed conversation whose audio waited on the phone has all of it on the server.
+  public mutating func delivered(_ id: UUID) {
+    guard let i = conversations.firstIndex(where: { $0.id == id }),
+      conversations[i].status == .queued
+    else { return }
+    conversations[i].status = .sent
   }
 
   /// Removes a closed conversation from this phone; the live one stays. Returns whether it did.

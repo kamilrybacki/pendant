@@ -1,8 +1,9 @@
 import Foundation
 
-/// What the app keeps on disk about the offline audio between runs: the pieces waiting on the
-/// phone, where the next read of the pendant's memory starts, and the read in progress
-/// (ARCHITECTURE, "Audio custody"). `OfflineSync` in the app owns it.
+/// What the app keeps on disk about the audio waiting for the server between runs: the pieces
+/// waiting on the phone, from the pendant's memory and from live conversations, where the next
+/// read of the pendant's memory starts, and the read in progress (ARCHITECTURE, "Audio
+/// custody"). `OfflineSync` in the app owns it.
 ///
 /// The phone holds the only copy of this audio, so an older file must always load: every key
 /// has a default except those that name a piece (its id is its audio file, its key the server's
@@ -43,10 +44,17 @@ public struct OfflineManifest: Codable, Equatable, Sendable {
     public let seconds: Double
     /// The runs of audio.
     public let spans: [Span]
-    /// The submission of the conversation it fills, when any.
+    /// The app's id of the conversation the piece belongs to (`ConversationLog`'s): the upload
+    /// takes the conversation's submission as `continues`, and whether more of it follows.
+    public var conversation: UUID?
+    /// Where its audio comes from: a live conversation, or the pendant's memory.
+    public var origin: Conversation.Origin
+    /// A submission to continue when its conversation has none on the phone: the one of a
+    /// conversation cut by a disconnection, saved when the piece was cut, or set by an older
+    /// build.
     public var continues: String?
-    /// The key of the piece it goes on from, cut only for length: it takes that piece's
-    /// submission as `continues` once the server confirms it.
+    /// The key of the piece it went on from, in manifests written before conversations named
+    /// their pieces: read once, to put the two in one conversation, and never written again.
     public var after: String?
     public var state: State
     /// Failed uploads so far, and the last reason.
@@ -57,7 +65,8 @@ public struct OfflineManifest: Codable, Equatable, Sendable {
 
     public init(
       id: UUID, key: String, seqFirst: UInt64, seqLast: UInt64, startedAt: Date, endedAt: Date,
-      seconds: Double, spans: [Span], continues: String? = nil, after: String? = nil,
+      seconds: Double, spans: [Span], conversation: UUID? = nil,
+      origin: Conversation.Origin = .offline, continues: String? = nil, after: String? = nil,
       state: State, attempts: Int = 0, lastError: String? = nil, keptAt: Date? = nil
     ) {
       self.id = id
@@ -68,6 +77,8 @@ public struct OfflineManifest: Codable, Equatable, Sendable {
       self.endedAt = endedAt
       self.seconds = seconds
       self.spans = spans
+      self.conversation = conversation
+      self.origin = origin
       self.continues = continues
       self.after = after
       self.state = state
@@ -88,6 +99,10 @@ public struct OfflineManifest: Codable, Equatable, Sendable {
       seconds =
         try c.decodeIfPresent(Double.self, forKey: .seconds)
         ?? Double(spans.reduce(0) { $0 + $1.frames }) * OfflinePlan.frameSeconds
+      conversation = try c.decodeIfPresent(UUID.self, forKey: .conversation)
+      origin =
+        try c.decodeIfPresent(String.self, forKey: .origin).flatMap(Conversation.Origin.init)
+        ?? .offline
       continues = try c.decodeIfPresent(String.self, forKey: .continues)
       after = try c.decodeIfPresent(String.self, forKey: .after)
       state = try c.decodeIfPresent(String.self, forKey: .state).flatMap(State.init) ?? .asking
@@ -102,10 +117,26 @@ public struct OfflineManifest: Codable, Equatable, Sendable {
   public struct Carry: Codable, Equatable, Sendable {
     public let from: UInt64
     public let file: String
+    /// The conversation of the piece before it, when the kept piece was cut from that one only
+    /// for its length: it goes on in the same conversation.
+    public let conversation: UUID?
 
-    public init(from: UInt64, file: String) {
+    public init(from: UInt64, file: String, conversation: UUID? = nil) {
       self.from = from
       self.file = file
+      self.conversation = conversation
+    }
+  }
+
+  /// A conversation the user deleted or removed from the phone: none of its pieces is kept or
+  /// sent afterwards, also one read later from the pendant's memory.
+  public struct Removed: Codable, Equatable, Sendable {
+    public let conversation: UUID
+    public let at: Date
+
+    public init(conversation: UUID, at: Date) {
+      self.conversation = conversation
+      self.at = at
     }
   }
 
@@ -123,6 +154,15 @@ public struct OfflineManifest: Codable, Equatable, Sendable {
   public var deletedSeconds: Double = 0
   /// Offline audio deleted because it had no speech, in total.
   public var speechlessSeconds: Double = 0
+  /// The conversations deleted or removed from the phone in the last days.
+  public var removed: [Removed] = []
+  /// Audio dropped because what waited on the phone passed its bound, in total, and the last
+  /// time.
+  public var droppedSeconds: Double = 0
+  public var lastDropped: Date?
+
+  /// Days a removed conversation is remembered: longer than any memory holds unread audio.
+  public static let removedDays = 30
 
   /// An empty manifest.
   public init() {}
@@ -137,5 +177,45 @@ public struct OfflineManifest: Codable, Equatable, Sendable {
     lastDeleted = try c.decodeIfPresent(Date.self, forKey: .lastDeleted)
     deletedSeconds = try c.decodeIfPresent(Double.self, forKey: .deletedSeconds) ?? 0
     speechlessSeconds = try c.decodeIfPresent(Double.self, forKey: .speechlessSeconds) ?? 0
+    removed = try c.decodeIfPresent([Removed].self, forKey: .removed) ?? []
+    droppedSeconds = try c.decodeIfPresent(Double.self, forKey: .droppedSeconds) ?? 0
+    lastDropped = try c.decodeIfPresent(Date.self, forKey: .lastDropped)
+    nameConversations()
+  }
+
+  /// Gives a conversation to the pieces of a manifest written before pieces named theirs. A
+  /// piece that went on from another (`after`) joins that one's conversation; any other starts
+  /// its own, named after the piece, so the same file always gives the same ids. A piece whose
+  /// `after` already reached the server took its submission as `continues` then, and keeps it.
+  private mutating func nameConversations() {
+    var byKey: [String: UUID] = [:]
+    for i in pieces.indices {
+      if pieces[i].conversation == nil {
+        pieces[i].conversation = pieces[i].after.flatMap { byKey[$0] } ?? pieces[i].id
+      }
+      pieces[i].after = nil
+      byKey[pieces[i].key] = pieces[i].conversation
+    }
+  }
+
+  /// Whether the user deleted or removed a conversation.
+  public func isRemoved(_ conversation: UUID?) -> Bool {
+    guard let conversation else { return false }
+    return removed.contains { $0.conversation == conversation }
+  }
+
+  /// The user deleted or removed a conversation: its pieces leave the manifest, and the ones
+  /// that come later are refused. Returns the pieces taken out, whose audio files go too.
+  public mutating func remove(conversation: UUID, at date: Date) -> [Piece] {
+    let gone = pieces.filter { $0.conversation == conversation }
+    pieces.removeAll { $0.conversation == conversation }
+    if !isRemoved(conversation) { removed.append(Removed(conversation: conversation, at: date)) }
+    return gone
+  }
+
+  /// Forgets the removed conversations older than `removedDays`.
+  public mutating func pruneRemoved(now: Date) {
+    let limit = now.addingTimeInterval(-Double(Self.removedDays) * 86400)
+    removed.removeAll { $0.at < limit }
   }
 }

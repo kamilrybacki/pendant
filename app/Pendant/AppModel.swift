@@ -452,6 +452,7 @@ final class AppModel {
     }
     notifier.onRecord = { [weak self] in self?.setPaused(false) }
     capture.onSubmissionsChanged = { [weak self] in self?.transcripts.poke() }
+    capture.onConversationClosed = { [weak self] in self?.offline.startUploads() }
     capture.uplink.onHello = { [weak self] info in self?.serverIntroduced(info) }
     link.onBattery = { [weak self] level in self?.battery(level) }
     link.onRingInfo = { [weak self] info in
@@ -536,6 +537,9 @@ final class AppModel {
   /// Returns why the server part did not go through, nil when everything was done.
   func deleteConversation(_ c: Conversation, onServer: Bool) async -> String? {
     guard demo == nil else { return nil }
+    // Its audio still on the phone goes first: none of it is sent afterwards, and a piece on
+    // its way lands before the server deletes the conversation.
+    await offline.removeConversation(c.id)
     if onServer {
       switch await transcripts.delete(c) {
       case .deleted: break

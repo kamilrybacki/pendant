@@ -55,7 +55,11 @@ private let manifestOfNovember30 = """
     #expect(m.pieces.count == 2)
     #expect(m.pieces.map(\.state) == [.asking, .speechless])
     #expect(m.pieces[0].spans.count == 2 && m.pieces[0].seconds == 52.34)
-    #expect(m.pieces[1].continues == "sub-1" && m.pieces[1].after == m.pieces[0].key)
+    #expect(m.pieces[1].continues == "sub-1")
+    // The piece that went on from the first joins its conversation; `after` is not kept.
+    #expect(m.pieces[0].conversation == m.pieces[0].id)
+    #expect(m.pieces[1].conversation == m.pieces[0].id && m.pieces[1].after == nil)
+    #expect(m.pieces.allSatisfy { $0.origin == .offline } && m.removed.isEmpty)
     #expect(m.pieces[1].attempts == 2 && m.pieces[1].keptAt != nil)
     #expect(m.carry == OfflineManifest.Carry(from: 2000, file: "carry-ABC.bin"))
     #expect(m.readingFrom == 2600 && m.cursor == 2600 && m.speechlessSeconds == 6585)
@@ -67,8 +71,23 @@ private let manifestOfNovember30 = """
   @Test func loadsTheFirstManifest() throws {
     let m = try JSONDecoder().decode(OfflineManifest.self, from: Data(manifestOfNovember30.utf8))
     #expect(m.pieces.count == 1 && m.pieces[0].state == .pending && m.pieces[0].after == nil)
+    #expect(m.pieces[0].conversation == m.pieces[0].id && m.droppedSeconds == 0)
     #expect(m.cursor == 1500 && m.readingFrom == nil && m.carry == nil)
     #expect(m.deletedSeconds == 12.5 && m.speechlessSeconds == 0 && m.lastSync != nil)
+  }
+
+  @Test func joinsAPieceToTheConversationOfOneAlreadySent() throws {
+    // The piece it went on from reached the server: its submission is already in `continues`.
+    let json = """
+      {"pieces": [{"id": "11111111-2222-3333-4444-555555555555", "key": "k2",
+        "seqFirst": 1, "seqLast": 2, "startedAt": 0, "endedAt": 10,
+        "spans": [{"at": 0, "frames": 100}], "after": "k1", "continues": "sub-1",
+        "state": "pending"}]}
+      """
+    let m = try JSONDecoder().decode(OfflineManifest.self, from: Data(json.utf8))
+    #expect(m.pieces[0].conversation == m.pieces[0].id && m.pieces[0].continues == "sub-1")
+    let written = String(decoding: try JSONEncoder().encode(m), as: UTF8.self)
+    #expect(!written.contains("\"after\""))
   }
 
   @Test func asksAboutAPieceInAStateItDoesNotKnow() throws {
@@ -104,6 +123,7 @@ private let manifestOfNovember30 = """
     #expect(first.bookmarks.count == 1 && first.origin == nil && first.offlineSeconds == nil)
     #expect(first.submission?.status == .done && first.submission?.checks == 0)
     #expect(first.submission?.gaveUp == false && first.submission?.expiresAt == nil)
+    #expect(first.transport == nil && !first.travelsInPieces)
     #expect(log.conversations[1].status == .interrupted && log.conversations[1].bookmarks == [])
   }
 
