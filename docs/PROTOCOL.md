@@ -15,6 +15,7 @@ conversations and nothing else; each addition turns on one more feature in the a
 | [`submission`](#submission-results-back) | No | Transcripts come back to the phone |
 | [`delete`](#delete) | No | A conversation can be deleted on the server from the phone |
 | [`offline`](#offline-the-pendants-memory) | No | Audio recorded away from the phone reaches the server |
+| [`pieces`](#pieces-conversations-in-confirmed-pieces) | No | Conversations arrive in confirmed pieces instead of a stream: a network that drops loses nothing and splits nothing |
 | [`mark`](#mark-bookmarks) | No | Bookmarks are used by the server, not only kept on the phone |
 
 Protocol version: **1**. Additions never break the base: a server that ignores them keeps
@@ -82,9 +83,14 @@ Right after the upgrade the server may introduce itself with a text message:
 | `features` | The additions it supports, by name. The app offers a feature only when it is listed |
 | `resume_grace` | Seconds within which an interrupted conversation continues. The app tells the user and resumes recording by this |
 | `offline_url`, `offline_max_seconds` | See [`offline`](#offline-the-pendants-memory) |
+| `piece_grace` | See [`pieces`](#pieces-conversations-in-confirmed-pieces) |
 
 A server that sends no `Hello` speaks the base only. The app keeps the last `Hello` of a server
 and shows the version in Settings, Server.
+
+**Over HTTP**: a server may also answer `GET /api/audio-stream/hello`, same token, with the same
+JSON. The app asks there first, so it learns the additions without opening a conversation; a
+`404` means the `Hello` comes only on the WebSocket.
 
 ## `submission`: results back
 
@@ -222,6 +228,34 @@ again never brings a deleted conversation back.
 A refused key is free again: the same piece, corrected, can be sent with it. The app keeps each
 piece on the phone until it gets `200` or `201`, and cuts pieces a second under the limit.
 
+## `pieces`: conversations in confirmed pieces
+
+The base stream has no confirmation and no time of its own: audio in flight when the connection
+drops is lost, audio that waited on the phone arrives with the time of its arrival, and a gap
+longer than the grace splits the conversation. A server that declares `pieces` (it needs
+`offline`, whose upload it extends) receives every conversation the way it receives the
+pendant's memory: the app keeps the audio on the phone, cuts it into pieces of about a minute
+and uploads each to `<offline_url>`, with its real time, until the server confirms it. With
+`pieces` the app opens no WebSocket for audio.
+
+One field is added to the `metadata` of the upload:
+
+| Field | Meaning |
+|---|---|
+| `more` | `true`: more pieces of this conversation will follow. The server keeps the conversation open, `pending` in its submission, and does not transcribe yet. Absent or `false`: the conversation is over with this piece, as for every piece of `offline` alone |
+
+The first piece of a conversation has no `continues` and the answer names its submission; the
+following pieces carry it in `continues`. The key of a piece of a live conversation is
+`<pendant>:live:<conversation id>:<index>`, where the id is the app's own; `seq_first` and
+`seq_last` count its frames from the start of the conversation.
+
+The server closes by itself a conversation left open that gets no piece for `piece_grace`
+seconds (in `Hello`; Nexus: 1800), as when the phone died: silence sends no pieces, so the
+grace is long. A piece that arrives later for a closed conversation goes into it at its time,
+as in `offline`; with `more` the conversation opens again and waits.
+
+Bookmarks stay on the phone: `Mark` travels on the WebSocket, which `pieces` does not open.
+
 ## `mark`: bookmarks
 
 While a conversation is open, the app sends a text message when the user marks a moment:
@@ -239,6 +273,6 @@ bookmarks.
 1. Accept the WebSocket, the token, the PCM audio and `CloseStream`: the app works.
 2. Send `Hello` with `protocol: 1` and the additions you implement.
 3. Add `submission` to give transcripts back, then `delete`, then `offline`, in any order:
-   each stands alone.
+   each stands alone. `pieces` comes after `offline`.
 
 The app's side of each item is in `ARCHITECTURE.md`; the reasons are in `DECISIONS.md`.
