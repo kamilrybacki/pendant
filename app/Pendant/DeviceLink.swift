@@ -76,6 +76,8 @@ final class DeviceLink: NSObject {
   var onStorageReadEnd: ((Bool) -> Void)?
   /// A read for `onStorageData` is running.
   private(set) var storageReading = false
+  /// When the last bytes of a memory read arrived, to end a stopped read once they stop.
+  private var lastStorageData = Date.distantPast
 
   /// The pendant's id on this phone, for the server to tell pendants apart.
   var pendantID: String? { UserDefaults.standard.string(forKey: Self.savedPeripheralKey) }
@@ -202,11 +204,27 @@ final class DeviceLink: NSObject {
     write(Storage.Command.read(from: start, count: count), to: OmiGatt.Storage.control)
   }
 
-  /// Stops a running read.
+  /// Stops a running read. The firmware acknowledges the stop but never sends the end of the
+  /// read (`storage.c` at 3.0.21), and packets it had queued still arrive: the read ends here
+  /// once data has been quiet for `storageStopQuiet`.
   func stopStorageRead() {
     guard storageReading else { return }
     write(Storage.Command.stop, to: OmiGatt.Storage.control)
     log.record("storageReadStop")
+    lastStorageData = Date()
+    Task { [weak self] in
+      while let self, self.storageReading {
+        let quiet = self.config.storageStopQuiet
+        let waited = Date().timeIntervalSince(self.lastStorageData)
+        if waited >= quiet {
+          self.storageReading = false
+          self.log.record("storageReadStopped")
+          self.onStorageReadEnd?(false)
+          return
+        }
+        try? await Task.sleep(for: .seconds(quiet - waited))
+      }
+    }
   }
 
   /// Moves the memory's read pointer: what is before it may be overwritten.
@@ -457,6 +475,7 @@ final class DeviceLink: NSObject {
       log.record("ringReadBegin", "start \(start), packets \(packets)")
     case .data(let bytes):
       if storageReading {
+        lastStorageData = Date()
         onStorageData?(bytes)
       } else {
         ringRead?.bytes += bytes.count
