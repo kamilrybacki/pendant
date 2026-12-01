@@ -150,13 +150,16 @@ final class OfflineSync {
   // MARK: Reading
 
   /// The app stopped during a read: what reached the file is the only copy left, so it is cut
-  /// into pieces before anything else. It waits for the pendant, whose id goes in the keys.
+  /// into pieces before anything else. It waits for the pendant, whose id goes in the keys, and
+  /// for its memory's info: where the memory ends decides whether the last piece of the read
+  /// waits to go on in the next one, which this launch has not read yet.
   private func recoverRead() {
     guard let from = manifest.readingFrom, link.ready, link.storageSettled, !link.storageReading,
-      activity == .idle, !planning
+      activity == .idle, !planning, let info = link.ringInfo
     else { return }
     readStart = from
     readEnd = from
+    lastWrite = info.writeSeq
     readEnded(complete: false)
   }
 
