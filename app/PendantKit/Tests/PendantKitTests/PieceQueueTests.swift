@@ -155,6 +155,19 @@ private func packet(_ seq: UInt64, _ seconds: Double) -> StoredPacket {
     #expect(PieceQueue.overflow(queue, limit: 100) == [queue[1].id, queue[2].id])
   }
 
+  @Test func readsTheValuesOfPiecesFromTheConfiguration() throws {
+    let fresh = try JSONDecoder().decode(Configuration.self, from: Data("{}".utf8))
+    #expect(fresh.pendingAudioHours == 72 && fresh.livePieceSeconds == 60)
+    #expect(fresh.liveFlushEvery == 1 && fresh.helloRetryMax == 600)
+    let wild = #"{"pendingAudioHours": 0, "livePieceSeconds": 5000, "liveFlushEvery": 0}"#
+    let clamped = try JSONDecoder().decode(Configuration.self, from: Data(wild.utf8))
+    #expect(clamped.pendingAudioHours == 1 && clamped.livePieceSeconds == 600)
+    #expect(clamped.liveFlushEvery == 0.2)
+    let again = try JSONDecoder().decode(
+      Configuration.self, from: JSONEncoder().encode(clamped))
+    #expect(again == clamped)
+  }
+
   @Test func dropsTheRemovedConversationsPieces() {
     let c = UUID()
     var m = OfflineManifest()

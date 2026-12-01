@@ -295,11 +295,12 @@ struct ServerPage: View {
             return model.saveServer(address: address, token: trimmed)
           }
         }
-        CellGroup {
+        CellGroup(footer: transportFooter) {
           Row(
             "Protocol",
             value: model.serverInfo.protocolVersion.map { .verbatim("audio_stream \($0)") }
               ?? "base")
+          Row("Conversations", value: transport)
           PickerRow(
             label: "Speech language", title: "Speech language",
             choices: including(Choices.language, model.config.language) { $0.uppercased() },
@@ -367,9 +368,21 @@ struct ServerPage: View {
       : "Transcripts are only on the server. None stay on the phone."
   }
 
+  /// Which way conversations travel to this server (DECISIONS 2026-12-01, "Conversations in
+  /// confirmed pieces").
+  private var transport: LocalizedStringResource {
+    model.serverInfo.takesPieces ? "in confirmed pieces" : "as a live stream"
+  }
+
+  private var transportFooter: LocalizedStringResource {
+    model.serverInfo.takesPieces
+      ? "Each conversation goes to the server in pieces of about a minute, with its real time. A piece stays on the phone until the server confirms it, so a network that drops loses nothing."
+      : "Each conversation streams to the server while you talk. When the server doesn’t respond, the audio waits in the phone’s memory."
+  }
+
   private var lastContact: LocalizedStringResource {
     if model.demo != nil { return "now" }
-    guard let date = model.capture.uplink.lastContact else { return "not in this session" }
+    guard let date = model.health.lastContact else { return "not in this session" }
     return Date().timeIntervalSince(date) < 60 ? "now" : .verbatim(Clock.time(date))
   }
 }
@@ -694,13 +707,22 @@ struct AdvancedPage: View {
         CellGroup(
           header: "Offline queue",
           footer:
-            "When the server doesn’t respond the audio waits on the phone. When the queue is full, the oldest audio is lost."
+            "When the server doesn’t respond the audio waits on the phone: a streamed conversation in its memory, one in pieces on its storage, where it also survives the app closing. When the queue is full, the oldest audio is lost."
         ) {
           PickerRow(
-            label: "Size", title: "Offline queue",
+            label: "Streamed, in memory", title: "Offline queue in memory",
             choices: including(Choices.queue, c.spoolSeconds, label: DurationFormat.words),
             selection: $model.config.spoolSeconds,
             footer: "When the queue is full, the oldest audio is lost.")
+          PickerRow(
+            label: "In pieces, on the phone", title: "Audio waiting on the phone",
+            choices: including(Choices.pendingHours, c.pendingAudioHours) {
+              DurationFormat.words($0 * 3600)
+            },
+            selection: $model.config.pendingAudioHours,
+            footer:
+              "Conversations in pieces and the pendant’s memory wait on the phone until the server confirms them. Past this much audio, the oldest is lost."
+          )
           TimelineView(.periodic(from: .now, by: 1)) { _ in
             Row("Used now", value: .verbatim(queueUsed))
           }
@@ -770,8 +792,7 @@ struct AdvancedPage: View {
   }
 
   private var queueUsed: String {
-    let seconds =
-      model.demo == nil ? model.capture.uplink.spooledSeconds : model.snapshot.queuedSeconds
+    let seconds = model.waitingSeconds
     let mb = seconds * 4 / 1000
     return seconds < 1 ? "0 MB" : String(format: "%.1f MB, %@", mb, DurationFormat.words(seconds))
   }

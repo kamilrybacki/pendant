@@ -384,7 +384,8 @@ struct ConversationView: View {
 
   private func bookmarksFooter(_ c: Conversation) -> LocalizedStringResource? {
     if c.bookmarks.isEmpty { return nil }
-    if model.serverInfo.supports(.mark) {
+    // In pieces no WebSocket opens, and `Mark` travels only on it (docs/PROTOCOL.md).
+    if model.serverInfo.supports(.mark), !c.travelsInPieces {
       return "Marked while you were recording. The server receives them with the conversation."
     }
     return "Marked while you were recording. They stay on this phone: the server doesn’t use them."
@@ -402,6 +403,32 @@ struct ConversationView: View {
     }
     return
       "The server doesn’t let you delete it from here: I’ll remove it from this phone, and it stays on the server. You can delete it on the server itself."
+  }
+
+  /// Where the audio of a conversation in pieces is: each piece stays on the phone until the
+  /// server confirms it.
+  private func piecesFooter(_ c: Conversation, queued: Bool, seconds: Double)
+    -> LocalizedStringResource
+  {
+    switch c.status {
+    case .live:
+      return queued
+        ? "The server isn’t responding: the audio of the last \(DurationFormat.words(seconds)) waits on the phone and goes out by itself when the server is back online."
+        : "The audio goes to the server in pieces of about a minute, each kept on the phone until the server confirms it."
+    case .interrupted where model.audioWaits(c):
+      return
+        "The pendant disconnected and didn’t come back within \(DurationFormat.words(model.config.resumeGrace)). Part of the audio still waits on the phone and goes out by itself."
+    case .interrupted:
+      return
+        "The pendant disconnected and didn’t come back within \(DurationFormat.words(model.config.resumeGrace)). All the audio up to \(Clock.time(c.end ?? c.start)) is on the server."
+    case .queued:
+      return
+        "Part of the audio still waits on the phone and goes out by itself."
+    case .sent:
+      return c.submission == nil || !model.config.transcripts
+        ? "The audio is no longer on the phone: the transcript is on the server."
+        : "The audio is no longer on the phone: it’s on the server."
+    }
   }
 
   private func markCount(_ n: Int) -> LocalizedStringResource {
@@ -427,6 +454,7 @@ struct ConversationView: View {
       return
         "The pendant recorded it in its memory away from the phone; the app sent it when the pendant came back."
     }
+    if c.travelsInPieces { return piecesFooter(c, queued: queued, seconds: seconds) }
     return switch c.status {
     case .live:
       queued

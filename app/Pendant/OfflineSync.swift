@@ -44,6 +44,14 @@ final class OfflineSync {
   var lastDeleted: Date? { manifest.lastDeleted }
   /// The offline audio deleted because it had no speech, in total.
   var speechlessSeconds: Double { manifest.speechlessSeconds }
+  /// Audio dropped because what waited on the phone passed `pendingAudioHours`, in total.
+  var droppedSeconds: Double { manifest.droppedSeconds }
+  /// Seconds of audio in the pieces waiting to go to the server.
+  var waitingSeconds: Double {
+    manifest.pieces.filter { $0.state == .pending }.reduce(0) { $0 + $1.seconds }
+  }
+  /// Seconds of audio in every piece on the phone, the bound's measure.
+  var storedSeconds: Double { manifest.pieces.reduce(0) { $0 + $1.seconds } }
   /// Why the last upload failed, when it did.
   private(set) var problem: String?
 
@@ -51,6 +59,8 @@ final class OfflineSync {
   private let link: DeviceLink
   private let capture: CaptureCoordinator
   private let log: ProbeLog
+  /// Where the uploads report how the server answers.
+  private let health: ServerHealth
   private let server: () -> ServerInfo
   private let session = URLSession(configuration: .ephemeral)
   private var readFile: FileHandle?
@@ -83,12 +93,13 @@ final class OfflineSync {
   private static func carryURL(_ carry: Carry) -> URL { directory.appending(path: carry.file) }
 
   init(
-    link: DeviceLink, capture: CaptureCoordinator, log: ProbeLog,
+    link: DeviceLink, capture: CaptureCoordinator, log: ProbeLog, health: ServerHealth,
     server: @escaping () -> ServerInfo
   ) {
     self.link = link
     self.capture = capture
     self.log = log
+    self.health = health
     self.server = server
     let saved = log.loadState(Manifest.self, from: Self.manifestURL, or: Manifest())
     // Without its manifest the read file has no start: kept aside, it is not overwritten by
@@ -116,6 +127,7 @@ final class OfflineSync {
     manifest.pruneRemoved(now: Date())
     if manifest.removed.count != removed { save() }
     purgeSpeechless()
+    enforceBound()
     recoverRead()
     startReadIfDue()
     startUploads()
@@ -147,6 +159,20 @@ final class OfflineSync {
         manifest.speechlessSeconds += manifest.pieces[i].seconds
       }
       delete(manifest.pieces[i], reason: "deleted by the user")
+    }
+  }
+
+  /// Drops the oldest pieces while the audio on the phone passes `pendingAudioHours`
+  /// (`PieceQueue.overflow`, PendantKit, tested): the bound on what waits for the server. The
+  /// home warns before it is reached, as for the stream's queue.
+  private func enforceBound() {
+    let limit = capture.config.pendingAudioHours * 3600
+    let over = Set(PieceQueue.overflow(manifest.pieces, limit: limit))
+    guard !over.isEmpty else { return }
+    for piece in manifest.pieces where over.contains(piece.id) {
+      manifest.droppedSeconds += piece.seconds
+      manifest.lastDropped = Date()
+      delete(piece, reason: "past \(Int(capture.config.pendingAudioHours)) h waiting on the phone")
     }
   }
 
@@ -371,6 +397,7 @@ final class OfflineSync {
     _ judged: [Judged], parts: [Part], cursor: UInt64, advance: Bool, app: String
   ) {
     for result in judged { store(result.pieces, app: app) }
+    enforceBound()
     let oldCarry = manifest.carry
     manifest.carry = nil
     for (result, part) in zip(judged, parts) {
@@ -579,6 +606,14 @@ final class OfflineSync {
         "\(piece.key), HTTP \(status)"
           + (decision.more.map { ", more \($0)" } ?? "")
           + (decision.continues.map { ", continues \($0)" } ?? ""))
+      // An answer of the protocol, also a refusal, is the server there; anything else is not.
+      if [200, 201, 409, 413, 422].contains(status) {
+        health.reached()
+      } else {
+        health.failed(
+          ServerProbeOutcome.classify(httpStatus: status == 0 ? nil : status), audioWaits: true,
+          keptFor: capture.config.pendingAudioHours * 3600)
+      }
       switch status {
       case 200, 201:
         break
@@ -606,6 +641,8 @@ final class OfflineSync {
       return true
     } catch {
       log.record("offlineUpload", "\(piece.key), \(error.localizedDescription)")
+      health.failed(
+        .unreachable, audioWaits: true, keptFor: capture.config.pendingAudioHours * 3600)
       fail(piece, String(localized: "The server isn’t responding."))
       retryLater()
       return false
@@ -657,6 +694,7 @@ final class OfflineSync {
     }
     manifest.pieces.append(piece)
     save()
+    enforceBound()
     log.record("livePiece", "\(piece.key), \(String(format: "%.1f", piece.seconds)) s")
     startUploads()
     return true

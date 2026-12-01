@@ -262,6 +262,8 @@ enum DemoScene: String, CaseIterable {
     case .homeFull:
       s.since = n.addingTimeInterval(-2468)
       s.queuedSeconds = 27 * 60
+      s.queueUsed = 27 * 60
+      s.queueCapacity = 1800
       s.serverState = .unreachable
       s.serverFailingSince = Self.at(17, 15)
       s.notice = .queueNearlyFull

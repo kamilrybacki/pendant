@@ -45,6 +45,10 @@ final class AppModel {
     var queuedSeconds: Double = 0
     var serverHost: String
     var serverState: ServerState
+    /// The audio waiting on the phone against its bound, in seconds, for the notice of a queue
+    /// nearly full: the fuller of the stream's queue and the pieces on the phone.
+    var queueUsed: Double = 0
+    var queueCapacity: Double = 1800
     /// Since when the server fails, for the notices.
     var serverFailingSince: Date?
     var level: Double = LevelMeter.floor
@@ -78,6 +82,8 @@ final class AppModel {
   /// What the server said about itself the last time a stream opened; base until a `Hello`.
   private(set) var serverInfo: ServerInfo
   let notifier = Notifier()
+  /// The server as the app last saw it, whichever way the audio travels.
+  let health: ServerHealth
   /// The demo scene, nil in normal use.
   let demo: DemoScene?
 
@@ -185,9 +191,14 @@ final class AppModel {
         + (demo.map { ", demo \($0.rawValue)" } ?? ""))
     let link = DeviceLink(log: log, config: config)
     self.link = link
-    capture = CaptureCoordinator(link: link, config: config, log: log, notifier: notifier)
+    let health = ServerHealth(notifier: notifier) { AppModel.shared.config }
+    self.health = health
+    capture = CaptureCoordinator(
+      link: link, config: config, log: log, notifier: notifier, health: health)
     transcripts = SubmissionClient(capture: capture, log: log)
-    offline = OfflineSync(link: link, capture: capture, log: log) { AppModel.shared.serverInfo }
+    offline = OfflineSync(link: link, capture: capture, log: log, health: health) {
+      AppModel.shared.serverInfo
+    }
     hello = HelloClient(log: log) { AppModel.shared.config }
     serverInfo =
       UserDefaults.standard.data(forKey: Self.serverInfoKey).flatMap {
@@ -237,11 +248,10 @@ final class AppModel {
   /// What the home display shows now.
   var snapshot: Snapshot {
     if let demo { return demo.snapshot }
-    let uplink = capture.uplink
     let host = credentials?.host ?? String(localized: "No server")
     var s = Snapshot(
       mode: .recording, since: Date(), serverHost: host, serverState: serverState,
-      serverFailingSince: uplink.unreachableSince)
+      serverFailingSince: health.unreachableSince)
     switch link.phase {
     case .unauthorized:
       s.mode = .denied
@@ -266,7 +276,10 @@ final class AppModel {
       s.charging = link.charging ?? false
       s.firmware = link.firmware
     }
-    s.queuedSeconds = uplink.spooledSeconds
+    s.queuedSeconds = waitingSeconds
+    let queue = self.queue
+    s.queueUsed = queue.used
+    s.queueCapacity = queue.capacity
     s.level = capture.level
     s.resumesUntil = capture.controller.resumesUntil(config: config)
     s.notice = HomeNotice.top(noticeInputs(s))
@@ -293,9 +306,25 @@ final class AppModel {
     demo.map { $0.snapshot.mode == .recording } ?? capture.controller.recording
   }
 
+  /// Seconds of audio waiting on the phone for the server, whichever way it travels: the
+  /// stream's queue in memory, the pieces to send and the open segment of a conversation in
+  /// pieces.
+  var waitingSeconds: Double {
+    if let demo { return demo.snapshot.queuedSeconds }
+    return capture.uplink.spooledSeconds + offline.waitingSeconds + capture.live.openSeconds
+  }
+
+  /// The fuller of the two bounds on the audio waiting on the phone: the stream's queue in
+  /// memory (`spoolSeconds`) and the pieces on the phone (`pendingAudioHours`), in seconds.
+  private var queue: (used: Double, capacity: Double) {
+    let stream = (used: capture.uplink.spooledSeconds, capacity: config.spoolSeconds)
+    let pieces = (used: offline.storedSeconds, capacity: config.pendingAudioHours * 3600)
+    return stream.used / stream.capacity >= pieces.used / pieces.capacity ? stream : pieces
+  }
+
   private var serverState: Snapshot.ServerState {
     guard credentials != nil else { return .notSet }
-    switch capture.uplink.health {
+    switch health.state {
     case .unknown, .online: return .online
     case .failing(.tokenRejected): return .tokenRejected
     case .failing(.protocolMismatch): return .protocolMismatch
@@ -308,7 +337,7 @@ final class AppModel {
     i.bluetoothDenied = s.mode == .denied
     i.bluetoothOff = s.mode == .bluetoothOff
     i.tokenRejected = s.serverState == .tokenRejected
-    i.queueFill = s.queuedSeconds / config.spoolSeconds
+    i.queueFill = s.queueUsed / max(1, s.queueCapacity)
     i.batteryPercent = s.charging || (demo == nil && batteryNoticeDismissed) ? nil : s.battery
     i.batteryThreshold = config.batteryThreshold
     if let firmware = s.firmware {
@@ -363,6 +392,7 @@ final class AppModel {
       }
       credentials = new
       probeOutcome = nil
+      health.reset()
       capture.uplink.credentialsChanged()
       hello.refresh()
       log.record("credentials", "saved for \(new.host)")
@@ -467,6 +497,12 @@ final class AppModel {
     capture.live.recover()
     capture.uplink.onHello = { [weak self] info in self?.serverIntroduced(info) }
     hello.onHello = { [weak self] info in self?.serverIntroduced(info) }
+    hello.onOutcome = { [weak self] outcome in
+      switch outcome {
+      case .answered: self?.health.reached()
+      case .failed(let why): self?.health.failed(why, audioWaits: false, keptFor: 0)
+      }
+    }
     // A conversation travels in pieces when the last `Hello` heard declares them, and keeps its
     // way to the end (DECISIONS 2026-12-01, "Conversations in confirmed pieces").
     capture.transportForNew = { [weak self] in
@@ -542,6 +578,11 @@ final class AppModel {
   /// Tries the waiting uploads again.
   func retryOffline() {
     if demo == nil { offline.poke() }
+  }
+
+  /// Whether audio of a conversation still waits on the phone for the server.
+  func audioWaits(_ c: Conversation) -> Bool {
+    demo == nil && offline.hasPieces(of: c.id)
   }
 
   /// Whether some transcript is kept on this phone.

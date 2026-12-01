@@ -326,16 +326,17 @@ struct HomeNoticeCard: View {
         [openServer]
       )
     case .queueNearlyFull:
-      let used = Int(s.queuedSeconds / 60)
-      let total = Int(config.spoolSeconds / 60)
-      let left = max(0, total - used)
+      // The fuller of the two bounds: the stream's queue in memory, the pieces on the phone.
+      let used = DurationFormat.words(s.queueUsed)
+      let total = DurationFormat.words(s.queueCapacity)
+      let left = DurationFormat.words(max(0, s.queueCapacity - s.queueUsed))
       let text: LocalizedStringResource =
         s.serverFailingSince.map {
-          "The server hasn’t responded since \(Clock.time($0)). In \(left) minutes the oldest audio starts to be lost. Check the server or make the queue longer."
+          "The server hasn’t responded since \(Clock.time($0)). In \(left) the oldest audio starts to be lost. Check the server or make the queue longer."
         }
-        ?? "The server isn’t responding. In \(left) minutes the oldest audio starts to be lost. Check the server or make the queue longer."
+        ?? "The server isn’t responding. In \(left) the oldest audio starts to be lost. Check the server or make the queue longer."
       return (
-        "The queue is almost full: \(used) of \(total) minutes",
+        "The queue is almost full: \(used) of \(total)",
         text,
         [
           openServer,

@@ -84,7 +84,10 @@ final class CaptureCoordinator {
   /// Seconds between two level readings: about six a second.
   private static let meterInterval = 0.16
 
-  init(link: DeviceLink, config: Configuration, log: ProbeLog, notifier: Notifier) {
+  init(
+    link: DeviceLink, config: Configuration, log: ProbeLog, notifier: Notifier,
+    health: ServerHealth
+  ) {
     self.link = link
     self.config = config
     self.log = log
@@ -108,7 +111,7 @@ final class CaptureCoordinator {
     var away = log.loadState(AwayLog.self, from: Self.awayFile, or: AwayLog())
     away.prune(now: Date())
     self.away = away
-    self.uplink = StreamUplink(config: config, log: log, notifier: notifier)
+    self.uplink = StreamUplink(config: config, log: log, health: health)
     self.live = LiveRecorder(config: config, log: log)
     uplink.onDrained = { [weak self] in self?.markQueuedAsSent() }
     uplink.onSubmission = { [weak self] id, url, expiresAt in

@@ -270,6 +270,13 @@ enum Choices {
     Choice(value: $0, label: .verbatim(DurationFormat.words($0)))
   }
 
+  /// Hours of audio the pieces on the phone may hold: Opus is about 14 MB an hour.
+  static let pendingHours: [Choice<Double>] = [24, 72, 168, 336].map {
+    Choice(
+      value: $0, label: .verbatim(DurationFormat.words($0 * 3600)),
+      subtitle: "About \(Int(($0 * 3600 * 4 / 1000).rounded())) MB")
+  }
+
   /// Queue sizes: Opus is about 4 KB a second.
   static let queue: [Choice<Double>] = [900, 1800, 3600, 7200].map {
     Choice(

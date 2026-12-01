@@ -104,6 +104,9 @@ public struct Configuration: Codable, Equatable, Sendable {
   public var reconnectMaxDelay: Double
   /// Seconds of audio kept while the server is unreachable; older audio is dropped past it.
   public var spoolSeconds: Double
+  /// Hours of audio the pieces on the phone may hold while they wait for the server, from the
+  /// pendant's memory and from conversations in pieces; past it the oldest is dropped.
+  public var pendingAudioHours: Double
   /// Delete the offline audio recorded while the app was paused instead of asking.
   public var offlineDropPaused: Bool
   /// Download the memory also while recording, when the radio carries the live audio too.
@@ -235,6 +238,7 @@ public struct Configuration: Codable, Equatable, Sendable {
     pingInterval = 20
     reconnectMaxDelay = 30
     spoolSeconds = 1800
+    pendingAudioHours = 72
     offlineDropPaused = true
     offlineReadWhileRecording = false
     offlinePieceGap = 300
@@ -338,6 +342,7 @@ public struct Configuration: Codable, Equatable, Sendable {
     pingInterval = number(.pingInterval, d.pingInterval, 5...90)
     reconnectMaxDelay = number(.reconnectMaxDelay, d.reconnectMaxDelay, 1...300)
     spoolSeconds = number(.spoolSeconds, d.spoolSeconds, 60...14400)
+    pendingAudioHours = number(.pendingAudioHours, d.pendingAudioHours, 1...720)
     offlineDropPaused = value(.offlineDropPaused, d.offlineDropPaused)
     offlineReadWhileRecording = value(.offlineReadWhileRecording, d.offlineReadWhileRecording)
     offlinePieceGap = number(.offlinePieceGap, d.offlinePieceGap, 30...3600)
@@ -408,6 +413,7 @@ public struct Configuration: Codable, Equatable, Sendable {
     try c.encode(pingInterval, forKey: .pingInterval)
     try c.encode(reconnectMaxDelay, forKey: .reconnectMaxDelay)
     try c.encode(spoolSeconds, forKey: .spoolSeconds)
+    try c.encode(pendingAudioHours, forKey: .pendingAudioHours)
     try c.encode(offlineDropPaused, forKey: .offlineDropPaused)
     try c.encode(offlineReadWhileRecording, forKey: .offlineReadWhileRecording)
     try c.encode(offlinePieceGap, forKey: .offlinePieceGap)
@@ -466,7 +472,7 @@ public struct Configuration: Codable, Equatable, Sendable {
     case offlineDropPaused, offlineReadWhileRecording, offlinePieceGap, offlinePieceMax,
       offlineReadChunk, offlineMinSpeech, offlineSpeechConfidence, offlineSpeechless,
       offlineSpeechlessDays
-    case livePieceSeconds, liveFlushEvery, helloRetryMax
+    case livePieceSeconds, liveFlushEvery, helloRetryMax, pendingAudioHours
     case probeTimeout, searchPatience, linkPatience, storageStopQuiet
   }
 }

@@ -526,6 +526,16 @@
         }
       }
     },
+    "Audio waiting on the phone" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Audio in attesa sul telefono"
+          }
+        }
+      }
+    },
     "Automatic" : {
       "localizations" : {
         "it" : {
@@ -876,6 +886,26 @@
         }
       }
     },
+    "Conversations" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conversazioni"
+          }
+        }
+      }
+    },
+    "Conversations in pieces and the pendant’s memory wait on the phone until the server confirms them. Past this much audio, the oldest is lost." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le conversazioni a pezzi e la memoria del ciondolo aspettano sul telefono finché il server non le conferma. Oltre questa quantità di audio si perde il più vecchio."
+          }
+        }
+      }
+    },
     "Copy the transcript" : {
       "localizations" : {
         "it" : {
@@ -1172,6 +1202,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Dynamic Island"
+          }
+        }
+      }
+    },
+    "Each conversation goes to the server in pieces of about a minute, with its real time. A piece stays on the phone until the server confirms it, so a network that drops loses nothing." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ogni conversazione va al server in pezzi di circa un minuto, con il suo orario vero. Un pezzo resta sul telefono finché il server non lo conferma, così una rete che cade non perde niente."
+          }
+        }
+      }
+    },
+    "Each conversation streams to the server while you talk. When the server doesn’t respond, the audio waits in the phone’s memory." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ogni conversazione arriva al server in diretta mentre parli. Quando il server non risponde, l’audio aspetta nella memoria del telefono."
           }
         }
       }
@@ -1528,6 +1578,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Se il server le manda, le trascrizioni si leggono nella pagina della conversazione, con i parlatori quando il server li distingue. Restano sul telefono finché resta la conversazione."
+          }
+        }
+      }
+    },
+    "In pieces, on the phone" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A pezzi, sul telefono"
           }
         }
       }
@@ -2332,6 +2392,16 @@
         }
       }
     },
+    "Offline queue in memory" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Coda senza rete in memoria"
+          }
+        }
+      }
+    },
     "Omi, by Based Hardware" : {
       "localizations" : {
         "it" : {
@@ -2578,6 +2648,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Fuori dall’app"
+          }
+        }
+      }
+    },
+    "Part of the audio still waits on the phone and goes out by itself." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Una parte dell’audio aspetta ancora sul telefono e parte da sola."
           }
         }
       }
@@ -3538,16 +3618,6 @@
         }
       }
     },
-    "Size" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dimensione"
-          }
-        }
-      }
-    },
     "Speech language" : {
       "localizations" : {
         "it" : {
@@ -3584,6 +3654,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ferma l’audio in pausa"
+          }
+        }
+      }
+    },
+    "Streamed, in memory" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In diretta, in memoria"
           }
         }
       }
@@ -3838,6 +3918,16 @@
         }
       }
     },
+    "The audio goes to the server in pieces of about a minute, each kept on the phone until the server confirms it." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’audio va al server in pezzi di circa un minuto, e ognuno resta sul telefono finché il server non lo conferma."
+          }
+        }
+      }
+    },
     "The audio is no longer on the phone: it’s on the server." : {
       "localizations" : {
         "it" : {
@@ -4006,6 +4096,32 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Il ciondolo si è scollegato e non è tornato entro %1$@, quindi il server ha chiuso la conversazione. L’audio fino alle %2$@ è arrivato tutto, se il server era in linea."
+          }
+        }
+      }
+    },
+    "The pendant disconnected and didn’t come back within %@. All the audio up to %@ is on the server." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "The pendant disconnected and didn’t come back within %1$@. All the audio up to %2$@ is on the server."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il ciondolo si è scollegato e non è tornato entro %1$@. L’audio fino alle %2$@ è tutto sul server."
+          }
+        }
+      }
+    },
+    "The pendant disconnected and didn’t come back within %@. Part of the audio still waits on the phone and goes out by itself." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il ciondolo si è scollegato e non è tornato entro %@. Una parte dell’audio aspetta ancora sul telefono e parte da sola."
           }
         }
       }
@@ -4190,18 +4306,18 @@
         }
       }
     },
-    "The queue is almost full: %lld of %lld minutes" : {
+    "The queue is almost full: %@ of %@" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "The queue is almost full: %1$lld of %2$lld minutes"
+            "value" : "The queue is almost full: %1$@ of %2$@"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "La coda è quasi piena: %1$lld minuti su %2$lld"
+            "value" : "La coda è quasi piena: %1$@ su %2$@"
           }
         }
       }
@@ -4306,18 +4422,18 @@
         }
       }
     },
-    "The server hasn’t responded since %@. In %lld minutes the oldest audio starts to be lost. Check the server or make the queue longer." : {
+    "The server hasn’t responded since %@. In %@ the oldest audio starts to be lost. Check the server or make the queue longer." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "The server hasn’t responded since %1$@. In %2$lld minutes the oldest audio starts to be lost. Check the server or make the queue longer."
+            "value" : "The server hasn’t responded since %1$@. In %2$@ the oldest audio starts to be lost. Check the server or make the queue longer."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Il server non risponde dalle %1$@. Fra %2$lld minuti si comincia a perdere l’audio più vecchio. Controlla il server o allunga la coda."
+            "value" : "Il server non risponde dalle %1$@. Tra %2$@ si comincia a perdere l’audio più vecchio. Controlla il server o allunga la coda."
           }
         }
       }
@@ -4382,12 +4498,12 @@
         }
       }
     },
-    "The server isn’t responding. In %lld minutes the oldest audio starts to be lost. Check the server or make the queue longer." : {
+    "The server isn’t responding. In %@ the oldest audio starts to be lost. Check the server or make the queue longer." : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Il server non risponde. Fra %lld minuti si comincia a perdere l’audio più vecchio. Controlla il server o allunga la coda."
+            "value" : "Il server non risponde. Tra %@ si comincia a perdere l’audio più vecchio. Controlla il server o allunga la coda."
           }
         }
       }
@@ -4922,12 +5038,12 @@
         }
       }
     },
-    "When the server doesn’t respond the audio waits on the phone. When the queue is full, the oldest audio is lost." : {
+    "When the server doesn’t respond the audio waits on the phone: a streamed conversation in its memory, one in pieces on its storage, where it also survives the app closing. When the queue is full, the oldest audio is lost." : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Quando il server non risponde l’audio aspetta sul telefono. Piena la coda, si perde l’audio più vecchio."
+            "value" : "Quando il server non risponde l’audio aspetta sul telefono: una conversazione in diretta nella sua memoria, una a pezzi nel suo spazio di archiviazione, dove resta anche se l’app si chiude. Piena la coda, si perde l’audio più vecchio."
           }
         }
       }
@@ -5042,6 +5158,16 @@
         }
       }
     },
+    "as a live stream" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "in diretta"
+          }
+        }
+      }
+    },
     "base" : {
       "localizations" : {
         "it" : {
@@ -5138,6 +5264,16 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "in confirmed pieces" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "a pezzi confermati"
           }
         }
       }

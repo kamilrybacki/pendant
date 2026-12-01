@@ -21,20 +21,7 @@ final class StreamUplink: NSObject {
     case idle, connecting, open, closing, retrying
   }
 
-  /// The server as the last attempt saw it.
-  enum Health: Equatable {
-    /// No attempt yet in this run.
-    case unknown
-    /// The connection opened.
-    case online
-    /// The last attempt failed in a way the probe classifies.
-    case failing(ServerProbeOutcome)
-  }
-
   private(set) var phase: Phase = .idle
-  private(set) var health: Health = .unknown
-  /// When the server last accepted something from this app.
-  private(set) var lastContact: Date?
   /// Called when a conversation closed and nothing is left to send.
   var onDrained: (() -> Void)?
   /// Called with the submission the server announced for the stream that opened.
@@ -49,14 +36,13 @@ final class StreamUplink: NSObject {
   var spoolDropped: Int { spool.dropped }
   /// Seconds of audio waiting.
   var spooledSeconds: Double { Double(spool.count) / 50 }
-  /// Since when the server has been unreachable while audio was waiting.
-  private(set) var unreachableSince: Date?
 
   var config: Configuration {
     didSet { spool.setCapacity(config.spoolFrames) }
   }
   private let log: ProbeLog
-  private let notifier: Notifier
+  /// Where the stream reports how the server answers, for the screens and the notification.
+  private let health: ServerHealth
   private var spool: FrameSpool
   private var decoder: OpusDecoder?
   private var session: URLSession!
@@ -77,10 +63,10 @@ final class StreamUplink: NSObject {
   /// Frames per WebSocket message: half a second of audio.
   private static let batchFrames = 25
 
-  init(config: Configuration, log: ProbeLog, notifier: Notifier) {
+  init(config: Configuration, log: ProbeLog, health: ServerHealth) {
     self.config = config
     self.log = log
-    self.notifier = notifier
+    self.health = health
     self.spool = FrameSpool(capacity: config.spoolFrames)
     super.init()
     session = URLSession(configuration: .default, delegate: self, delegateQueue: .main)
@@ -130,7 +116,6 @@ final class StreamUplink: NSObject {
 
   /// Tries again now after new credentials, instead of waiting for the next retry.
   func credentialsChanged() {
-    health = .unknown
     guard phase == .retrying else { return }
     retryTask?.cancel()
     attempt = 0
@@ -200,12 +185,7 @@ final class StreamUplink: NSObject {
   private func opened() {
     phase = draining ? .closing : .open
     attempt = 0
-    health = .online
-    lastContact = Date()
-    if unreachableSince != nil {
-      unreachableSince = nil
-      notifier.cancel(.uplinkUnreachable)
-    }
+    health.reached()
     log.record("uplinkOpen", "\(spool.count) frames waiting")
     startPinging()
     sendMarks()
@@ -215,33 +195,15 @@ final class StreamUplink: NSObject {
   private func connectionFailed(_ reason: String, httpStatus: Int? = nil) {
     // Before the upgrade a failure carries the HTTP answer; after it, the connection simply
     // dropped, which reads as unreachable.
-    if phase == .connecting {
-      health = .failing(ServerProbeOutcome.classify(httpStatus: httpStatus))
-    } else {
-      health = .failing(.unreachable)
-    }
+    let outcome: ServerProbeOutcome =
+      phase == .connecting ? ServerProbeOutcome.classify(httpStatus: httpStatus) : .unreachable
+    let audioWaits = wanted || (draining && endWithCloseStream)
+    health.failed(outcome, audioWaits: audioWaits, keptFor: config.spoolSeconds)
     teardown()
     log.record("uplinkFailed", reason + (httpStatus.map { ", HTTP \($0)" } ?? ""))
-    guard wanted || (draining && endWithCloseStream) else {
+    guard audioWaits else {
       draining = false
       return
-    }
-    if unreachableSince == nil {
-      unreachableSince = Date()
-      if config.notifyUplink {
-        let host = Credentials.load()?.host ?? String(localized: "the server")
-        notifier.schedule(
-          .uplinkUnreachable, after: config.uplinkNotifyAfter,
-          title: String(
-            localized:
-              "The server hasn’t responded for \(DurationFormat.words(config.uplinkNotifyAfter))"),
-          body:
-            String(
-              localized:
-                "The audio waits on the phone, for up to \(DurationFormat.words(config.spoolSeconds)). It goes out by itself when \(host) is back online."
-            ),
-          timeSensitive: true)
-      }
     }
     phase = .retrying
     let delay = reconnectDelay(attempt: attempt, maximum: config.reconnectMaxDelay)
@@ -297,7 +259,7 @@ final class StreamUplink: NSObject {
           return
         }
         self.sentSeconds += Double(pcm.count) / 32000
-        self.lastContact = Date()
+        self.health.reached()
         self.pump()
       }
     }
