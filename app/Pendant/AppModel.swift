@@ -104,6 +104,7 @@ final class AppModel {
       saveConfig()
       capture.config = config
       health.config = config
+      if config.offlinePolicy != oldValue.offlinePolicy { offline.poke() }
       hello.config = config
       ThemeSelection.set(display: config.displayStyle, accent: config.accentStyle)
       ControlCenter.shared.reloadAllControls()
@@ -500,6 +501,8 @@ final class AppModel {
     notifier.onRecord = { [weak self] in self?.setPaused(false) }
     capture.onSubmissionsChanged = { [weak self] in self?.transcripts.poke() }
     capture.onConversationClosed = { [weak self] in self?.offline.startUploads() }
+    // A pendant that goes ends the reads it would have made: a kept tail is cut now.
+    capture.onDeviceReadyChanged = { [weak self] ready in if !ready { self?.offline.poke() } }
     capture.piecesWaiting = { [weak self] id in self?.offline.hasPieces(of: id) ?? false }
     capture.live.onClosed = { [weak self] header, frames in
       self?.offline.keepLive(header, frames: frames) ?? false

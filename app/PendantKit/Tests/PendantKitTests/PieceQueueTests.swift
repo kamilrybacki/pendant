@@ -215,6 +215,20 @@ private func packet(_ seq: UInt64, _ seconds: Double) -> StoredPacket {
     #expect(PieceQueue.next(m.pieces, targets: m.targets([:]), serverPieces: true)?.more == false)
   }
 
+  @Test func cutsTheTailWhenTheNextReadIsNotAboutToHappen() {
+    func waits(
+      _ policy: OfflinePolicy = .send, server: Bool = true, ready: Bool = true, more: Bool? = true
+    ) -> Bool {
+      OfflinePlan.tailWaits(
+        policy: policy, serverTakesOffline: server, pendantReady: ready, memoryHasMore: more)
+    }
+    #expect(waits() && waits(more: nil))
+    #expect(!waits(.keep) && !waits(.clear))
+    #expect(!waits(server: false))
+    #expect(!waits(ready: false))
+    #expect(!waits(more: false))
+  }
+
   @Test func refusesOnlyWhatTheServerWouldRefuseAgain() {
     let body = Data(#"{"type":"Submission","id":"3f2a","url":"/s/3f2a","continued":true}"#.utf8)
     #expect(

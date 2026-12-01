@@ -64,8 +64,11 @@ final class OfflineSync {
   private let log: ProbeLog
   /// Where the uploads report how the server answers.
   private let health: ServerHealth
-  /// What the server said about itself last, kept current by the model.
-  var serverInfo: ServerInfo
+  /// What the server said about itself last, kept current by the model. A server that stops
+  /// taking the memory's audio releases a kept tail.
+  var serverInfo: ServerInfo {
+    didSet { if oldValue.supports(.offline) != serverInfo.supports(.offline) { poke() } }
+  }
   private let session = URLSession(configuration: .ephemeral)
   private var readFile: FileHandle?
   private var readStart: UInt64 = 0
@@ -209,6 +212,7 @@ final class OfflineSync {
     if manifest.removed.count != removed { save() }
     purgeSpeechless()
     enforceBound()
+    releaseTail()
     recoverRead()
     startReadIfDue()
     startUploads()
@@ -420,8 +424,19 @@ final class OfflineSync {
     plan(parts, cursor: cursor, advance: read > 0)
   }
 
-  /// The tail kept for a next read that will not come (the memory has nothing more): it is
-  /// cut into pieces on its own.
+  /// Cuts the kept tail into pieces when the next read is not about to happen
+  /// (`OfflinePlan.tailWaits`, PendantKit, tested): the policy changed, the server stopped
+  /// taking the memory's audio, the pendant went, or its memory has nothing more.
+  private func releaseTail() {
+    guard manifest.carry != nil, link.ringRead == nil, !link.storageReading else { return }
+    let more = link.ringInfo.map { $0.writeSeq > (manifest.cursor ?? $0.readSeq) }
+    let waits = OfflinePlan.tailWaits(
+      policy: capture.config.offlinePolicy, serverTakesOffline: serverTakesOffline,
+      pendantReady: link.ready, memoryHasMore: link.ready ? more : nil)
+    if !waits { flushCarry() }
+  }
+
+  /// The tail kept for a next read that will not come: it is cut into pieces on its own.
   private func flushCarry() {
     guard let carry = manifest.carry, !planning, manifest.readingFrom == nil,
       let carried = try? Data(contentsOf: Self.carryURL(carry))
@@ -579,6 +594,8 @@ final class OfflineSync {
     // or behind the firmware's pointer has nothing to free, and the firmware would refuse it.
     if advance, link.ready, cursor > link.ringInfo?.readSeq ?? 0 { link.advanceStorage(to: cursor) }
     enforceBound()
+    // A read cut by the pendant going kept its tail for a read that is not coming.
+    releaseTail()
     startUploads()
     // Nothing to send (all silence or kept as the tail): the next read starts here.
     if uploadTask == nil { startReadIfDue() }

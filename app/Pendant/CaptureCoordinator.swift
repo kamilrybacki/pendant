@@ -21,6 +21,8 @@ final class CaptureCoordinator {
   var onSubmissionsChanged: (() -> Void)?
   /// Called when a conversation closed or was cut: the last piece it held may go now.
   var onConversationClosed: (() -> Void)?
+  /// Called when the pendant connected or went.
+  var onDeviceReadyChanged: ((Bool) -> Void)?
   /// The input level in dBFS, measured only while `meterEnabled`.
   private(set) var level: Double = LevelMeter.floor
   /// Since when the recording is paused.
@@ -292,6 +294,7 @@ final class CaptureCoordinator {
     }
     saveAway()
     apply(controller.deviceConnectionChanged(ready, at: now, config: config))
+    onDeviceReadyChanged?(ready)
     if ready {
       notifier.cancel(.pendantDisconnected)
       applyLed()
