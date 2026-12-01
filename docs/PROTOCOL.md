@@ -245,7 +245,12 @@ One field is added to the `metadata` of the upload:
 | `more` | `true`: more pieces of this conversation will follow. The server keeps the conversation open, `pending` in its submission, and does not transcribe yet. Absent or `false`: the conversation is over with this piece, as for every piece of `offline` alone |
 
 The first piece of a conversation has no `continues` and the answer names its submission; the
-following pieces carry it in `continues`. The key of a piece of a live conversation is
+following pieces carry it in `continues`. The app uploads the pieces of a conversation in
+order, one at a time, and holds the last piece of a conversation still going until the next one
+exists or the conversation ends: the piece that closes always carries audio, and no piece with
+`more` arrives after it. A piece of the pendant's memory that falls inside a conversation still
+going carries `more` too. After a `DELETE` of a conversation the app sends no more pieces of
+it. The key of a piece of a live conversation is
 `<pendant>:live:<conversation id>:<index>`, where the id is the app's own; `seq_first` and
 `seq_last` count its frames from the start of the conversation.
 
