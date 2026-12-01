@@ -104,4 +104,20 @@ private func frames(from seconds: Double, count: Int) -> [TimedFrame] {
     #expect(
       LiveSegment.key(device: "PENDANT", header: h1) == "PENDANT:live:\(a.uuidString):1")
   }
+
+  @Test func spendsAnIndexWhenItsSegmentOpens() {
+    let c = UUID()
+    var m = OfflineManifest()
+    // Segment 0 opens: its index is spent before any frame is written.
+    let h0 = m.nextSegment(of: c)
+    m.used(h0, frames: 0, end: nil, at: t0)
+    // The app dies, its file cannot be kept at the next launch, and the conversation resumes:
+    // a launch with no memory of it still opens the next index.
+    let resumed = m.nextSegment(of: c)
+    #expect(resumed.index == 1 && resumed.seqFirst == 0)
+    // The recovered segment's frames, kept later, move the frames on without moving it back.
+    m.used(h0, frames: 500, end: t0, at: t0)
+    let after = m.nextSegment(of: c)
+    #expect(after.index == 1 && after.seqFirst == 500)
+  }
 }

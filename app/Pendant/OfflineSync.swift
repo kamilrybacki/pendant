@@ -930,6 +930,12 @@ final class OfflineSync {
     manifest.nextSegment(of: conversation, after: opened, frames: frames)
   }
 
+  /// Records that a segment of a live conversation opened: its index is spent, on disk, before
+  /// its file exists. False when the manifest could not be saved.
+  func spend(_ header: LiveSegment.Header) -> Bool {
+    commit { $0.used(header, frames: 0, end: nil, at: Date()) }
+  }
+
   /// Whether pieces of a conversation still wait to go to the server.
   func hasPendingPieces(of conversation: UUID) -> Bool {
     manifest.pieces.contains { $0.conversation == conversation && $0.state == .pending }

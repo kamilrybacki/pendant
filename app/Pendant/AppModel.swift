@@ -507,6 +507,7 @@ final class AppModel {
     capture.live.onClosed = { [weak self] header, frames in
       self?.offline.keepLive(header, frames: frames) ?? false
     }
+    capture.live.spend = { [weak self] header in self?.offline.spend(header) ?? false }
     capture.live.nextSegment = { [weak self] conversation, opened, frames in
       self?.offline.nextSegment(of: conversation, after: opened, frames: frames)
         ?? LiveSegment.Header(piece: UUID(), conversation: conversation, index: 0, seqFirst: 0)

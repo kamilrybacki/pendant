@@ -290,7 +290,9 @@ takes the submission back from the manifest and sweeps the audio no manifest nam
 manifest read whole from disk proves a file is left over: with one set aside, or none, the audio
 files move into an `unclaimed-` folder beside it and nothing is deleted. The
 manifest keeps, per conversation, its submission and where its next live piece starts, so
-neither depends on the conversation log, which can be set aside on its own.
+neither depends on the conversation log, which can be set aside on its own. A segment's index is
+spent in the manifest before its file exists: a file that survives the app never carries an
+index a resumed conversation could take again.
 
 A streamed conversation has no per-piece confirmation: a Nexus crash loses at most the last
 30 s, as with the Omi app. A conversation in pieces has one: a piece leaves the phone only once

@@ -23,6 +23,9 @@ final class LiveRecorder {
   /// The header of a conversation's next segment, after a segment of it this launch opened
   /// with so many frames (`OfflineSync.nextSegment`).
   @ObservationIgnored var nextSegment: ((UUID, LiveSegment.Header?, Int) -> LiveSegment.Header)?
+  /// Records in the manifest that a segment's index is spent; false when it could not be saved
+  /// (`OfflineSync.spend`). No segment file exists before its index is spent.
+  @ObservationIgnored var spend: ((LiveSegment.Header) -> Bool)?
   @ObservationIgnored var config: Configuration
 
   /// The phone could not write a segment, or the queue could not keep one: audio waits in the
@@ -49,6 +52,9 @@ final class LiveRecorder {
     let header: LiveSegment.Header
     let url: URL
     var handle: FileHandle?
+    /// Its index is on disk in the manifest: only then may its file exist, so a file that
+    /// survives the app never carries an index a resumed conversation could take again.
+    var spent = false
     var frames: [TimedFrame] = []
     /// Frames whose records are in the file, after its header.
     var writtenFrames = 0
@@ -163,6 +169,13 @@ final class LiveRecorder {
     guard var o = open else { return }
     defer { open = o }
     do {
+      if !o.spent {
+        guard spend?(o.header) == true else {
+          writing(ok: false, "the index of \(o.url.lastPathComponent) could not be saved")
+          return
+        }
+        o.spent = true
+      }
       if o.handle == nil {
         let path = o.url.path(percentEncoded: false)
         guard FileManager.default.createFile(atPath: path, contents: LiveSegment.header(o.header))
