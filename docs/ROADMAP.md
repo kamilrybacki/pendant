@@ -37,7 +37,9 @@ hours is still to be measured in use (`ARCHITECTURE.md #Pendant checks`).
   a disconnection that resumes, and the metadata Nexus receives. Known limit: changing server
   while pieces wait sends them to the new server with the old server's `continues`; after a
   Bluetooth stall the times of live audio run ahead of real time by the length of the stall
-  until the next pause.
+  until the next pause; deleting a conversation whose first piece never reached the server may
+  upload it before deleting it; a recovered segment that cannot be kept spends its index but
+  not its frame count.
 - [ ] M10 Notes by taps: opening and closing, voice check, sent to the server as a note.
 
 After M10, two weeks of use, then the choice: keep Omi (and the $99 Apple account) or switch to
