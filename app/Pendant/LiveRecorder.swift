@@ -11,8 +11,10 @@ import PendantKit
 /// conversation ends and when the pendant goes. Its frames stay in memory until the queue has
 /// its piece, and reach its file every `liveFlushEvery`: an app death loses at most that much,
 /// and a segment left by a dead process is closed by `recover` at the next launch. When the
-/// phone cannot write, nothing is dropped: the frames wait in memory, every write is tried again
-/// at the next flush, and `storageFailing` tells the home. Where a conversation's next segment
+/// phone cannot write, the frames wait in memory, every write is tried again every
+/// `liveFlushEvery` (also after the conversation ended), and `storageFailing` tells the home.
+/// What waits in memory only is bounded as the stream's queue is (`spoolSeconds`): past it the
+/// oldest segment waiting leaves memory, counted, and the home warns before. Where a conversation's next segment
 /// starts comes from the manifest, saved with each piece, and from the segments this launch
 /// opened: a conversation that resumes never reuses a key.
 @MainActor @Observable
@@ -31,6 +33,14 @@ final class LiveRecorder {
   /// The phone could not write a segment, or the queue could not keep one: audio waits in the
   /// app's memory, and is lost if the app closes.
   private(set) var storageFailing = false
+  /// Seconds of audio dropped from memory past the bound, in this run.
+  private(set) var droppedSeconds: Double = 0
+  /// Seconds of audio held only in memory because the phone could not take it: the measure of
+  /// the bound.
+  @ObservationIgnored var memoryOnlySeconds: Double {
+    let open = open.map { Double($0.frames.count - $0.writtenFrames) } ?? 0
+    return (open + Double(unkept.reduce(0) { $0 + $1.frames.count })) * OfflinePlan.frameSeconds
+  }
   /// Seconds of audio not yet in the queue: the open segment and those waiting to be kept.
   @ObservationIgnored var waitingSeconds: Double {
     Double((open?.frames.count ?? 0) + unkept.reduce(0) { $0 + $1.frames.count })
@@ -46,6 +56,8 @@ final class LiveRecorder {
   @ObservationIgnored private var unkept: [Segment] = []
   /// When the open segment's frames last reached its file, or the last try did.
   @ObservationIgnored private var lastFlush = Date.distantPast
+  /// Tries the writes and keeps again while the phone does not take them.
+  @ObservationIgnored private var retryTask: Task<Void, Never>?
 
   /// A segment: its frames in memory, and how much of them its file holds.
   private struct Segment {
@@ -232,8 +244,38 @@ final class LiveRecorder {
     open = nil
   }
 
+  /// Drops the oldest closed segments from memory while what waits only there passes the bound.
+  /// A dropped segment's file stays: what it holds is closed into a piece at the next launch.
+  private func enforceBound() {
+    while memoryOnlySeconds > config.spoolSeconds, let oldest = unkept.first {
+      unkept.removeFirst()
+      let lost = Double(oldest.frames.count - oldest.writtenFrames) * OfflinePlan.frameSeconds
+      droppedSeconds += lost
+      log.record(
+        "liveDropped",
+        "\(oldest.url.lastPathComponent): \(String(format: "%.0f", lost)) s past the bound in memory"
+      )
+    }
+  }
+
+  /// While anything waits in memory only, tries the writes and keeps again every
+  /// `liveFlushEvery`, frames or not: a conversation that ended still gets its last segment
+  /// written and kept.
+  private func retryWhileFailing() {
+    guard storageFailing, retryTask == nil else { return }
+    retryTask = Task { [weak self] in
+      while let self, self.storageFailing, !Task.isCancelled {
+        try? await Task.sleep(for: .seconds(self.config.liveFlushEvery))
+        self.flush()
+        self.keepUnkept()
+      }
+      self?.retryTask = nil
+    }
+  }
+
   /// Hands the closed segments to the queue, oldest first, and removes the file of each kept.
   private func keepUnkept() {
+    enforceBound()
     while let first = unkept.first {
       guard onClosed?(first.header, first.frames) == true else {
         writing(ok: false, "the queue could not keep \(first.url.lastPathComponent)")
@@ -248,6 +290,7 @@ final class LiveRecorder {
   /// Whether the phone takes the audio now, for the home's notice.
   private func writing(ok: Bool, _ reason: String? = nil) {
     let failing = !ok || !unkept.isEmpty
+    defer { retryWhileFailing() }
     if failing != storageFailing {
       storageFailing = failing
       log.record(

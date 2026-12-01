@@ -325,10 +325,15 @@ final class AppModel {
     return capture.uplink.spooledSeconds + offline.waitingSeconds + capture.live.waitingSeconds
   }
 
-  /// The fuller of the two bounds on the audio waiting on the phone: the stream's queue in
-  /// memory (`spoolSeconds`) and the pieces on the phone (`pendingAudioHours`), in seconds.
+  /// The fuller of the two bounds on the audio waiting on the phone: what waits in memory
+  /// (`spoolSeconds`) and the pieces on the phone (`pendingAudioHours`), in seconds.
   private var queue: (used: Double, capacity: Double) {
-    let stream = (used: capture.uplink.spooledSeconds, capacity: config.spoolSeconds)
+    // Audio held only in memory, the stream's or that the phone could not write, shares the
+    // stream's bound.
+    let stream = (
+      used: capture.uplink.spooledSeconds + capture.live.memoryOnlySeconds,
+      capacity: config.spoolSeconds
+    )
     let pieces = (used: offline.storedSeconds, capacity: config.pendingAudioHours * 3600)
     return stream.used / stream.capacity >= pieces.used / pieces.capacity ? stream : pieces
   }
@@ -583,7 +588,7 @@ final class AppModel {
     s.lastSync = offline.lastSync
     s.deletedSeconds = offline.deletedSeconds
     s.speechlessSeconds = offline.speechlessSeconds
-    s.droppedSeconds = offline.droppedSeconds
+    s.droppedSeconds = offline.droppedSeconds + capture.live.droppedSeconds
     return s
   }
 
