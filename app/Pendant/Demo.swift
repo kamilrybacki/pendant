@@ -298,111 +298,139 @@ enum DemoScene: String, CaseIterable {
     static let cut = UUID(uuidString: "00000000-0000-0000-0000-000000000003")!
     static let latest = UUID(uuidString: "00000000-0000-0000-0000-000000000004")!
 
-    /// The submission of a conversation whose transcript arrived.
+    /// The submission of a conversation whose transcript arrived, in the app's language.
     static var transcribed: Submission {
+      let italian = Locale.current.language.languageCode == .italian
       var op = Submission(id: "demo-morning", url: nil)
       op.status = .done
       op.transcript = Transcript(
-        language: "it", duration: 2892,
-        segments: [
-          .init(
-            speaker: "0", start: 5,
-            text:
-              "Allora, partiamo dal calendario delle consegne, così fissiamo le date prima di tutto il resto."
-          ),
-          .init(speaker: "0", start: 116, text: "La prima consegna è fissata per il 12, giusto?"),
-          .init(
-            speaker: "1", start: 227,
-            text:
-              "Sì, il 12. Ma la parte dei test la sposterei alla settimana dopo, altrimenti la facciamo di corsa."
-          ),
-          .init(
-            speaker: "2", start: 339,
-            text:
-              "Sono d’accordo. Per i test servono almeno tre giorni pieni, e il 9 e il 10 sono già occupati dal rilascio dell’app."
-          ),
-          .init(
-            speaker: "0", start: 450,
-            text: "Va bene, allora la consegna resta il 12 e i test li mettiamo dal 15 al 17."),
-          .init(
-            speaker: "1", start: 561,
-            text:
-              "Bisogna avvisare il cliente però, perché nel contratto c’è scritto che i test sono compresi nella prima consegna."
-          ),
-          .init(
-            speaker: "0", start: 672,
-            text: "Giusto. Lo scrivo io stasera, con le date nuove e il motivo."),
-          .init(
-            speaker: "2", start: 784,
-            text: "Mettici anche che la seconda consegna non si sposta, così non si preoccupa."),
-          .init(
-            speaker: "1", start: 895,
-            text:
-              "Passiamo al budget? Abbiamo speso il sessanta per cento e siamo a metà del progetto."
-          ),
-          .init(
-            speaker: "0", start: 1006,
-            text:
-              "Il sessanta per cento è un po’ sopra, ma ci sono dentro le licenze dell’anno, che non si ripetono."
-          ),
-          .init(
-            speaker: "2", start: 1117,
-            text: "Se togliamo le licenze siamo intorno al quarantacinque, che è in linea."),
-          .init(
-            speaker: "1", start: 1229,
-            text:
-              "Allora lo scriviamo così nel resoconto: speso il sessanta, di cui quindici di licenze annuali."
-          ),
-          .init(
-            speaker: "2", start: 1340,
-            text:
-              "Poi c’è la questione del server di prova: è lento, e i test di carico lì non dicono niente."
-          ),
-          .init(
-            speaker: "1", start: 1451,
-            text:
-              "Possiamo prendere una macchina più grande solo per la settimana dei test e poi spegnerla."
-          ),
-          .init(speaker: "0", start: 1562, text: "Bene. Sulla consegna del 12, cosa manca ancora?"),
-          .init(
-            speaker: "1", start: 1673,
-            text:
-              "Mancano la pagina delle impostazioni e le traduzioni. Le impostazioni sono quasi finite."
-          ),
-          .init(
-            speaker: "2", start: 1785,
-            text: "Le traduzioni le faccio io, ma mi serve il testo definitivo entro giovedì."),
-          .init(
-            speaker: "0", start: 1896,
-            text:
-              "Giovedì è stretto. Facciamo mercoledì sera il testo congelato, e da lì niente modifiche."
-          ),
-          .init(
-            speaker: "2", start: 2007,
-            text: "Il cliente ha chiesto se si può esportare tutto in un foglio di calcolo."),
-          .init(
-            speaker: "0", start: 2118,
-            text: "Per la prima consegna no. Lo mettiamo nella lista per la seconda, con una stima."
-          ),
-          .init(
-            speaker: "0", start: 2230, text: "Torniamo alle date: la seconda consegna resta il 30?"),
-          .init(
-            speaker: "2", start: 2341,
-            text: "Il 30 sì, ma solo se il cliente ci manda i dati veri entro il 20."),
-          .init(
-            speaker: "0", start: 2452,
-            text:
-              "Questo va scritto chiaro nella mail di stasera. Senza dati entro il 20, il 30 non è garantito."
-          ),
-          .init(speaker: "1", start: 2563, text: "Lo aggiungo io alla bozza, poi la rileggi tu."),
-          .init(
-            speaker: "2", start: 2675, text: "Lunedì sono via, la riunione la facciamo martedì?"),
-          .init(
-            speaker: "0", start: 2786,
-            text: "Martedì alle dieci, e riprendiamo da qui. Grazie a tutti."),
-        ])
+        language: italian ? "it" : "en", duration: 2892,
+        segments: meeting.map { line in
+          .init(speaker: line.speaker, start: line.start, text: italian ? line.it : line.en)
+        })
       return op
     }
+
+    /// The lines of the transcribed meeting: speaker, start in seconds, Italian, English.
+    private static let meeting: [(speaker: String, start: Double, it: String, en: String)] = [
+      (
+        "0", 5,
+        "Allora, partiamo dal calendario delle consegne, così fissiamo le date prima di tutto il resto.",
+        "Right, let's start with the delivery schedule, so we pin down the dates before anything else."
+      ),
+      (
+        "0", 116, "La prima consegna è fissata per il 12, giusto?",
+        "The first delivery is set for the 12th, isn't it?"
+      ),
+      (
+        "1", 227,
+        "Sì, il 12. Ma la parte dei test la sposterei alla settimana dopo, altrimenti la facciamo di corsa.",
+        "Yes, the 12th. But I'd move the testing to the week after, or we'll rush it."
+      ),
+      (
+        "2", 339,
+        "Sono d’accordo. Per i test servono almeno tre giorni pieni, e il 9 e il 10 sono già occupati dal rilascio dell’app.",
+        "I agree. Testing needs at least three full days, and the 9th and 10th are already taken by the app release."
+      ),
+      (
+        "0", 450, "Va bene, allora la consegna resta il 12 e i test li mettiamo dal 15 al 17.",
+        "Fine, so the delivery stays on the 12th and testing goes from the 15th to the 17th."
+      ),
+      (
+        "1", 561,
+        "Bisogna avvisare il cliente però, perché nel contratto c’è scritto che i test sono compresi nella prima consegna.",
+        "We need to tell the client, though, because the contract says testing is part of the first delivery."
+      ),
+      (
+        "0", 672, "Giusto. Lo scrivo io stasera, con le date nuove e il motivo.",
+        "Right. I'll write to them tonight, with the new dates and the reason."
+      ),
+      (
+        "2", 784, "Mettici anche che la seconda consegna non si sposta, così non si preoccupa.",
+        "Add that the second delivery isn't moving, so they don't worry."
+      ),
+      (
+        "1", 895,
+        "Passiamo al budget? Abbiamo speso il sessanta per cento e siamo a metà del progetto.",
+        "Shall we move on to the budget? We've spent sixty percent and we're halfway through."
+      ),
+      (
+        "0", 1006,
+        "Il sessanta per cento è un po’ sopra, ma ci sono dentro le licenze dell’anno, che non si ripetono.",
+        "Sixty percent is a bit high, but it includes the yearly licences, which don't come back."
+      ),
+      (
+        "2", 1117, "Se togliamo le licenze siamo intorno al quarantacinque, che è in linea.",
+        "Without the licences we're around forty-five, which is on track."
+      ),
+      (
+        "1", 1229,
+        "Allora lo scriviamo così nel resoconto: speso il sessanta, di cui quindici di licenze annuali.",
+        "Then that's how we put it in the report: sixty spent, fifteen of it yearly licences."
+      ),
+      (
+        "2", 1340,
+        "Poi c’è la questione del server di prova: è lento, e i test di carico lì non dicono niente.",
+        "Then there's the staging server: it's slow, and load tests on it tell us nothing."
+      ),
+      (
+        "1", 1451,
+        "Possiamo prendere una macchina più grande solo per la settimana dei test e poi spegnerla.",
+        "We can get a bigger machine just for the testing week and then shut it down."
+      ),
+      (
+        "0", 1562, "Bene. Sulla consegna del 12, cosa manca ancora?",
+        "Good. For the delivery on the 12th, what's still missing?"
+      ),
+      (
+        "1", 1673,
+        "Mancano la pagina delle impostazioni e le traduzioni. Le impostazioni sono quasi finite.",
+        "The settings page and the translations. The settings are nearly done."
+      ),
+      (
+        "2", 1785, "Le traduzioni le faccio io, ma mi serve il testo definitivo entro giovedì.",
+        "I'll do the translations, but I need the final text by Thursday."
+      ),
+      (
+        "0", 1896,
+        "Giovedì è stretto. Facciamo mercoledì sera il testo congelato, e da lì niente modifiche.",
+        "Thursday is tight. Let's freeze the text on Wednesday evening, and no changes after that."
+      ),
+      (
+        "2", 2007, "Il cliente ha chiesto se si può esportare tutto in un foglio di calcolo.",
+        "The client asked whether everything can be exported to a spreadsheet."
+      ),
+      (
+        "0", 2118,
+        "Per la prima consegna no. Lo mettiamo nella lista per la seconda, con una stima.",
+        "Not for the first delivery. We'll put it on the list for the second, with an estimate."
+      ),
+      (
+        "0", 2230, "Torniamo alle date: la seconda consegna resta il 30?",
+        "Back to the dates: does the second delivery stay on the 30th?"
+      ),
+      (
+        "2", 2341, "Il 30 sì, ma solo se il cliente ci manda i dati veri entro il 20.",
+        "The 30th, yes, but only if the client sends us the real data by the 20th."
+      ),
+      (
+        "0", 2452,
+        "Questo va scritto chiaro nella mail di stasera. Senza dati entro il 20, il 30 non è garantito.",
+        "That has to be clear in tonight's email. No data by the 20th, no guarantee for the 30th."
+      ),
+      (
+        "1", 2563, "Lo aggiungo io alla bozza, poi la rileggi tu.",
+        "I'll add it to the draft, then you read it over."
+      ),
+      (
+        "2", 2675, "Lunedì sono via, la riunione la facciamo martedì?",
+        "I'm away on Monday, shall we meet on Tuesday?"
+      ),
+      (
+        "0", 2786, "Martedì alle dieci, e riprendiamo da qui. Grazie a tutti.",
+        "Tuesday at ten, and we pick up from here. Thanks, everyone."
+      ),
+    ]
 
     /// The submission of a conversation the server is still transcribing.
     static var transcribing: Submission {

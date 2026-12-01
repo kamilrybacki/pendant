@@ -14,10 +14,10 @@ DEVICE ?= $(shell xcrun devicectl list devices --json-output /dev/stdout 2>/dev/
 
 .DEFAULT_GOAL := help
 .PHONY: help project build install run test lint format check strings credentials logs devices clean \
-	sim screens icon
+	sim screens readme-images icon
 
 help: ## List the commands
-	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
 
 project: Local.xcconfig ## Generate Pendant.xcodeproj from project.yml
 	xcodegen generate -q
@@ -107,28 +107,53 @@ sim: project ## Build for the simulator and launch a demo scene: SCENE=home.rec 
 	xcrun simctl launch --terminate-running-process $(SIM_ID) $(BUNDLE_ID) -demo $(or $(SCENE),home.rec) \
 		$(if $(THEME),-theme $(THEME)) $(LANG_ARGS)
 
-screens: sim ## Screenshots of every demo scene in app/.screens, light and dark: LANG=en
-	mkdir -p .screens
-	xcrun simctl status_bar $(SIM_ID) override --time 17:42 --batteryState charged --batteryLevel 100
+SHOTS ?= .screens
+# A scene still launching shoots a blank screen, a PNG under this size in bytes: it is taken again.
+BLANK_SHOT := 60000
+
+screens: sim ## Screenshots of every demo scene in app/.screens, light and dark: LANG=en THEME=casio.orange
+	mkdir -p $(SHOTS)
+	xcrun simctl status_bar $(SIM_ID) override --time 17:42 --batteryState charged --batteryLevel 100 \
+		--dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4
 	@for mode in light dark; do \
 		xcrun simctl ui $(SIM_ID) appearance $$mode; \
 		for scene in $(SCENES); do \
 			xcrun simctl launch --terminate-running-process $(SIM_ID) $(BUNDLE_ID) -demo $$scene \
-				$(LANG_ARGS) >/dev/null; \
-			sleep 2.5; \
-			xcrun simctl io $(SIM_ID) screenshot \
-				.screens/$$scene.$$mode$(if $(SIM_LANG),.$(SIM_LANG)).png >/dev/null 2>&1; \
+				$(if $(THEME),-theme $(THEME)) $(LANG_ARGS) >/dev/null; \
+			shot=$(SHOTS)/$$scene.$$mode$(if $(SIM_LANG),.$(SIM_LANG)).png; \
+			for try in 1 2 3; do \
+				sleep 2.5; \
+				xcrun simctl io $(SIM_ID) screenshot $$shot >/dev/null 2>&1; \
+				test $$(stat -f%z $$shot) -gt $(BLANK_SHOT) && break; \
+			done; \
 		done; \
 	done
 	xcrun simctl ui $(SIM_ID) appearance light
-	@echo "Screenshots in app/.screens"
+	@echo "Screenshots in app/$(SHOTS)"
+
+# The scenes the README shows, in the order of its gallery, and the theme they wear. They are
+# shrunk to half the simulator's 3x size, still sharp at the width GitHub shows them.
+README_SCENES := home.rec today transcript ob.welcome home.offline page.controls
+README_THEME := casio.orange
+
+readme-images: ## The README's screenshots in docs/images, both languages and appearances
+	@for lang in en it; do \
+		$(MAKE) --no-print-directory screens LANG=$$lang THEME=$(README_THEME) \
+			SCENES="$(README_SCENES)" SHOTS=../docs/images || exit 1; \
+	done
+	sips --resampleWidth 603 $(foreach s,$(README_SCENES),../docs/images/$(s).*.png) >/dev/null
 
 ICONSET := Pendant/Resources/Assets.xcassets/AppIcon.appiconset
 
-icon: ## Regenerate the icon PNGs from the SVGs in Icon/ (needs rsvg-convert, brew install librsvg)
+icon: ## Regenerate the icon PNGs, the app's and the README's, from the SVGs in Icon/ (needs rsvg-convert, brew install librsvg)
 	rsvg-convert -w 1024 -h 1024 --background-color '#d6d7d3' Icon/pendant-light.svg -o $(ICONSET)/icon-light.png
 	rsvg-convert -w 1024 -h 1024 --background-color '#0e0f12' Icon/pendant-dark.svg -o $(ICONSET)/icon-dark.png
 	rsvg-convert -w 1024 -h 1024 Icon/pendant-tinted.svg -o $(ICONSET)/icon-tinted.png
+	@# The README's icon, with the corners iOS gives it.
+	@for mode in light dark; do \
+		sed -e 's|\(<svg [^>]*>\)|\1<clipPath id="corner"><rect width="1024" height="1024" rx="229"/></clipPath><g clip-path="url(#corner)">|' \
+			-e 's|</svg>|</g></svg>|' Icon/pendant-$$mode.svg | rsvg-convert -w 256 -h 256 -o ../docs/images/icon.$$mode.png; \
+	done
 
 clean: ## Remove the build and the generated project
 	rm -rf $(DERIVED) Pendant.xcodeproj
