@@ -227,15 +227,7 @@ public enum ServerMessage: Equatable, Sendable {
     else { return nil }
     switch object["type"] as? String {
     case "Hello":
-      guard let version = object["protocol"] as? Int else { return nil }
-      let features = (object["features"] as? [String]) ?? []
-      let grace = (object["resume_grace"] as? NSNumber)?.doubleValue
-      let offlineURL = (object["offline_url"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-      let offlineMax = (object["offline_max_seconds"] as? NSNumber)?.doubleValue
-      return .hello(
-        ServerInfo(
-          protocolVersion: version, features: Set(features), resumeGrace: grace,
-          offlineURL: offlineURL, offlineMaxSeconds: offlineMax))
+      return ServerInfo.hello(object).map(ServerMessage.hello)
     case "Submission":
       guard let id = object["id"] as? String, !id.isEmpty else { return nil }
       let url = (object["url"] as? String).flatMap { $0.isEmpty ? nil : $0 }
@@ -275,20 +267,51 @@ public struct ServerInfo: Codable, Equatable, Sendable {
   public var offlineURL: String?
   /// The longest piece of offline audio the server takes, in seconds.
   public var offlineMaxSeconds: Double?
+  /// Seconds after which the server closes by itself a conversation in pieces that gets no
+  /// piece, when it says.
+  public var pieceGrace: Double?
 
   public init(
     protocolVersion: Int?, features: Set<String> = [], resumeGrace: Double? = nil,
-    offlineURL: String? = nil, offlineMaxSeconds: Double? = nil
+    offlineURL: String? = nil, offlineMaxSeconds: Double? = nil, pieceGrace: Double? = nil
   ) {
     self.protocolVersion = protocolVersion
     self.features = features
     self.resumeGrace = resumeGrace
     self.offlineURL = offlineURL
     self.offlineMaxSeconds = offlineMaxSeconds
+    self.pieceGrace = pieceGrace
   }
 
   /// The path of the offline upload when the server gives none.
   public static let defaultOfflinePath = "/api/audio-stream/offline"
+  /// The path where a server may answer its `Hello` over HTTP.
+  public static let helloPath = "/api/audio-stream/hello"
+
+  /// What a `Hello` says, from its JSON object; nil without the protocol version, or with a
+  /// `type` other than `Hello`.
+  static func hello(_ object: [String: Any]) -> ServerInfo? {
+    if let type = object["type"] as? String, type != "Hello" { return nil }
+    guard let version = object["protocol"] as? Int else { return nil }
+    func number(_ key: String) -> Double? { (object[key] as? NSNumber)?.doubleValue }
+    return ServerInfo(
+      protocolVersion: version, features: Set((object["features"] as? [String]) ?? []),
+      resumeGrace: number("resume_grace"),
+      offlineURL: (object["offline_url"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+      offlineMaxSeconds: number("offline_max_seconds"), pieceGrace: number("piece_grace"))
+  }
+
+  /// The `Hello` in the body of `GET` on `helloPath`, nil when the body is not one.
+  public static func hello(body: Data) -> ServerInfo? {
+    guard let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else {
+      return nil
+    }
+    return hello(object)
+  }
+
+  /// Whether a conversation that starts now travels in confirmed pieces: the server declares
+  /// `pieces` and the upload it extends, `offline`.
+  public var takesPieces: Bool { supports(.pieces) && supports(.offline) }
 
   /// The base protocol: no `Hello` heard.
   public static let base = ServerInfo(protocolVersion: nil)

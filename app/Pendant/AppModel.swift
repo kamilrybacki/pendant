@@ -70,8 +70,11 @@ final class AppModel {
   let capture: CaptureCoordinator
   /// Reads the transcripts of the closed conversations from the server, and deletes them.
   private let transcripts: SubmissionClient
-  /// Brings the audio recorded in the pendant's memory to the server.
+  /// Brings the audio recorded in the pendant's memory, and the conversations in pieces, to the
+  /// server.
   let offline: OfflineSync
+  /// Asks the server's `Hello` over HTTP: it decides how the next conversation travels.
+  private let hello: HelloClient
   /// What the server said about itself the last time a stream opened; base until a `Hello`.
   private(set) var serverInfo: ServerInfo
   let notifier = Notifier()
@@ -185,6 +188,7 @@ final class AppModel {
     capture = CaptureCoordinator(link: link, config: config, log: log, notifier: notifier)
     transcripts = SubmissionClient(capture: capture, log: log)
     offline = OfflineSync(link: link, capture: capture, log: log) { AppModel.shared.serverInfo }
+    hello = HelloClient(log: log) { AppModel.shared.config }
     serverInfo =
       UserDefaults.standard.data(forKey: Self.serverInfoKey).flatMap {
         try? JSONDecoder().decode(ServerInfo.self, from: $0)
@@ -224,6 +228,7 @@ final class AppModel {
     scheduleSignatureNotice()
     Task { await refreshNotificationStatus() }
     transcripts.poke()
+    hello.refresh()
     startPublishing()
   }
 
@@ -359,6 +364,7 @@ final class AppModel {
       credentials = new
       probeOutcome = nil
       capture.uplink.credentialsChanged()
+      hello.refresh()
       log.record("credentials", "saved for \(new.host)")
       return true
     } catch {
@@ -460,6 +466,12 @@ final class AppModel {
     // A segment left open by a dead launch is the only copy of its audio: into the queue first.
     capture.live.recover()
     capture.uplink.onHello = { [weak self] info in self?.serverIntroduced(info) }
+    hello.onHello = { [weak self] info in self?.serverIntroduced(info) }
+    // A conversation travels in pieces when the last `Hello` heard declares them, and keeps its
+    // way to the end (DECISIONS 2026-12-01, "Conversations in confirmed pieces").
+    capture.transportForNew = { [weak self] in
+      self?.serverInfo.takesPieces == true ? .pieces : .stream
+    }
     link.onBattery = { [weak self] level in self?.battery(level) }
     link.onRingInfo = { [weak self] info in
       self?.ringInfo(info)
@@ -470,10 +482,14 @@ final class AppModel {
     }
   }
 
-  /// The server's `Hello`: kept for the screens, and its grace replaces the copy in the
-  /// configuration, which the recording and the texts use.
+  /// The server's `Hello`, on the stream or over HTTP: kept for the screens and for how the next
+  /// conversation travels, and its grace replaces the copy in the configuration, which the
+  /// recording and the texts use.
   private func serverIntroduced(_ info: ServerInfo) {
     if info != serverInfo {
+      if info.takesPieces != serverInfo.takesPieces {
+        log.record("transport", info.takesPieces ? "next conversations in pieces" : "streamed")
+      }
       serverInfo = info
       if let data = try? JSONEncoder().encode(info) {
         UserDefaults.standard.set(data, forKey: Self.serverInfoKey)

@@ -189,6 +189,34 @@ private func packet(_ seq: UInt64, _ seconds: Double) -> StoredPacket {
     #expect(log.conversation(c)?.status == .sent)
   }
 
+  @Test func readsTheHelloOverHTTP() throws {
+    let body = #"""
+      {"type": "Hello", "protocol": 1, "features": ["submission", "offline", "pieces"],
+       "resume_grace": 120, "offline_url": "/api/audio-stream/offline",
+       "offline_max_seconds": 1800, "piece_grace": 1800}
+      """#
+    let info = try #require(ServerInfo.hello(body: Data(body.utf8)))
+    #expect(info.takesPieces && info.pieceGrace == 1800 && info.offlineMaxSeconds == 1800)
+    // The same JSON without its type is a Hello too; another type, or no version, is not.
+    let bare = ServerInfo.hello(body: Data(#"{"protocol": 1, "features": ["pieces"]}"#.utf8))
+    #expect(bare?.supports(.pieces) == true && bare?.takesPieces == false)
+    #expect(ServerInfo.hello(body: Data(#"{"type": "Submission", "protocol": 1}"#.utf8)) == nil)
+    #expect(ServerInfo.hello(body: Data(#"{"features": []}"#.utf8)) == nil)
+    // An app that stored the Hello before `piece_grace` reads it back.
+    let stored = #"{"protocolVersion": 1, "features": ["offline"], "resumeGrace": 120}"#
+    let old = try JSONDecoder().decode(ServerInfo.self, from: Data(stored.utf8))
+    #expect(old.pieceGrace == nil && !old.takesPieces)
+  }
+
+  @Test func keepsItsWayWhenAConversationResumes() {
+    var log = ConversationLog()
+    let c = log.begin(at: t0, transport: .pieces)
+    log.end(at: t0.addingTimeInterval(60), status: .interrupted)
+    let resumed = log.resume(at: t0.addingTimeInterval(90), grace: 120)
+    #expect(resumed)
+    #expect(log.live?.id == c && log.live?.travelsInPieces == true)
+  }
+
   @Test func foldsMemoryAudioAndGrowsMemoryConversations() {
     var log = ConversationLog()
     let streamed = log.begin(at: t0)

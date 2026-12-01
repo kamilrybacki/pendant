@@ -145,6 +145,9 @@ public struct Configuration: Codable, Equatable, Sendable {
   /// Receive the transcripts the server announces and keep them with the conversations on the
   /// phone. Off, the app reads nothing back and forgets the transcripts it has.
   public var transcripts: Bool
+  /// Longest wait, in seconds, between two requests of the server's `Hello` over HTTP after one
+  /// failed; the waits double up to it.
+  public var helloRetryMax: Double
   /// Seconds after a conversation closes before the first read of its transcript; the next
   /// reads double the wait.
   public var transcriptCheckFirst: Double
@@ -243,6 +246,7 @@ public struct Configuration: Codable, Equatable, Sendable {
     offlineSpeechlessDays = 7
     livePieceSeconds = 60
     liveFlushEvery = 1
+    helloRetryMax = 600
     transcripts = true
     transcriptCheckFirst = 60
     transcriptCheckMax = 900
@@ -348,6 +352,7 @@ public struct Configuration: Codable, Equatable, Sendable {
     offlineSpeechlessDays = number(.offlineSpeechlessDays, d.offlineSpeechlessDays, 0...30)
     livePieceSeconds = number(.livePieceSeconds, d.livePieceSeconds, 10...600)
     liveFlushEvery = number(.liveFlushEvery, d.liveFlushEvery, 0.2...10)
+    helloRetryMax = number(.helloRetryMax, d.helloRetryMax, 30...3600)
     transcripts = value(.transcripts, d.transcripts)
     transcriptCheckFirst = number(.transcriptCheckFirst, d.transcriptCheckFirst, 10...3600)
     transcriptCheckMax = number(.transcriptCheckMax, d.transcriptCheckMax, 60...7200)
@@ -414,6 +419,7 @@ public struct Configuration: Codable, Equatable, Sendable {
     try c.encode(offlineSpeechlessDays, forKey: .offlineSpeechlessDays)
     try c.encode(livePieceSeconds, forKey: .livePieceSeconds)
     try c.encode(liveFlushEvery, forKey: .liveFlushEvery)
+    try c.encode(helloRetryMax, forKey: .helloRetryMax)
     try c.encode(transcripts, forKey: .transcripts)
     try c.encode(transcriptCheckFirst, forKey: .transcriptCheckFirst)
     try c.encode(transcriptCheckMax, forKey: .transcriptCheckMax)
@@ -460,7 +466,7 @@ public struct Configuration: Codable, Equatable, Sendable {
     case offlineDropPaused, offlineReadWhileRecording, offlinePieceGap, offlinePieceMax,
       offlineReadChunk, offlineMinSpeech, offlineSpeechConfidence, offlineSpeechless,
       offlineSpeechlessDays
-    case livePieceSeconds, liveFlushEvery
+    case livePieceSeconds, liveFlushEvery, helloRetryMax
     case probeTimeout, searchPatience, linkPatience, storageStopQuiet
   }
 }
