@@ -45,6 +45,9 @@ final class OfflineSync {
     let spans: [Span]
     /// The submission of the conversation it fills, when any.
     var continues: String?
+    /// The key of the piece it goes on from, cut only for length: it takes that piece's
+    /// submission as `continues` once the server confirms it.
+    var after: String?
     var state: State
     /// Failed uploads so far, and the last reason.
     var attempts: Int
@@ -373,7 +376,11 @@ final class OfflineSync {
   private func store(_ pieces: [(piece: OfflinePiece, speech: Double?)]) {
     let config = capture.config
     let device = link.pendantID ?? "pendant"
+    // The key of the piece just kept, for the one that goes on from it.
+    var previous: String?
     for (p, speech) in pieces {
+      let follows = p.followsPrevious ? previous : nil
+      previous = nil
       if let speech, speech < config.offlineMinSpeech {
         manifest.speechlessSeconds += p.seconds
         log.record("offlineDeleted", "\(p.seqFirst)-\(p.seqLast), \(speech) s of speech")
@@ -392,10 +399,12 @@ final class OfflineSync {
           seqFirst: p.seqFirst, seqLast: p.seqLast, startedAt: p.startedAt, endedAt: p.endedAt,
           seconds: p.seconds,
           spans: p.spans.map { Piece.Span(at: $0.at, frames: $0.frames.count) },
-          continues: continuesID, state: p.action == .ask ? .asking : .pending, attempts: 0)
+          continues: continuesID, after: follows, state: p.action == .ask ? .asking : .pending,
+          attempts: 0)
         do {
           try OggOpus.file(frames: p.frames).write(to: audioURL(piece.id), options: .atomic)
           manifest.pieces.append(piece)
+          previous = piece.key
         } catch {
           log.record("offlineSaveFailed", error.localizedDescription)
         }
@@ -496,6 +505,11 @@ final class OfflineSync {
         start: piece.startedAt, end: piece.endedAt, submission: answer.submission)
     }
     manifest.pieces.removeAll { $0.id == piece.id }
+    if let id = answer.submission?.id {
+      for i in manifest.pieces.indices where manifest.pieces[i].after == piece.key {
+        manifest.pieces[i].continues = id
+      }
+    }
     manifest.lastSync = Date()
     problem = nil
     try? FileManager.default.removeItem(at: audioURL(piece.id))

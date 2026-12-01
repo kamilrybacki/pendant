@@ -190,7 +190,8 @@ the Ogg file without the silences between them: each starts at `at` and lasts `f
 The server puts the silences back, so that the times in the transcript are the real ones.
 
 `continues`, when present, is the submission of the conversation the piece fills: the pendant
-went away while recording and this is what it recorded meanwhile. The server places the audio
+went away while recording and this is what it recorded meanwhile, or the piece before it was
+cut only because it reached `offline_max_seconds`, and this one goes on from it. The server places the audio
 inside that conversation at its time (transcribing it again if needed). If it cannot, the
 submission is malformed, expired, deleted or failed, it makes a new conversation instead: the
 upload never fails for this.

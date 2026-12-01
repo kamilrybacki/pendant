@@ -137,6 +137,7 @@ private func packet(_ seq: UInt64, _ seconds: Double, frames: Int = 5) -> Stored
     let packets = [packet(0, 100), packet(1, 101), packet(2, -118), packet(3, -117)]
     let pieces = OfflinePlan.pieces(packets, away: away, config: .defaults)
     #expect(pieces.map(\.seqFirst) == [0, 2])
+    #expect(pieces.map(\.followsPrevious) == [false, false])
     for piece in pieces {
       #expect(piece.spans.allSatisfy { $0.at >= piece.startedAt && $0.at <= piece.endedAt })
     }
@@ -156,6 +157,8 @@ private func packet(_ seq: UInt64, _ seconds: Double, frames: Int = 5) -> Stored
       #expect(piece.seconds <= 59)
     }
     #expect(zip(pieces, pieces.dropFirst()).allSatisfy { $0.seqLast + 1 == $1.seqFirst })
+    #expect(
+      pieces.map(\.followsPrevious) == [false] + Array(repeating: true, count: pieces.count - 1))
   }
 
   @Test func addsOfflineConversationsAndFoldsAudioIntoOthers() {

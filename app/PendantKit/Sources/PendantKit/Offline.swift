@@ -163,6 +163,9 @@ public struct OfflinePiece: Equatable, Sendable {
   public let seqLast: UInt64
   public let spans: [OfflineSpan]
   public let action: Action
+  /// Cut from the piece before only for its length: on the server it goes on in the same
+  /// conversation.
+  public var followsPrevious = false
 
   /// When the audio starts.
   public var startedAt: Date { spans.first?.at ?? .distantPast }
@@ -191,7 +194,7 @@ public enum OfflinePlan {
   /// stops writing in silence, and the server puts the silence back from the spans' times. The
   /// first piece of a window recorded while recording continues the interrupted conversation
   /// when it starts within the resume grace of the disconnection; the rest are new
-  /// conversations.
+  /// conversations. A piece cut only for its length is marked to follow the one before.
   public static func pieces(
     _ packets: [StoredPacket], away: AwayLog, config: Configuration, serverMax: Double? = nil
   ) -> [OfflinePiece] {
@@ -199,6 +202,8 @@ public enum OfflinePlan {
     var out: [OfflinePiece] = []
     var current: [StoredPacket] = []
     var currentAction: OfflinePiece.Action?
+    var currentFollows = false
+    var nextFollows = false
 
     func action(for p: StoredPacket) -> OfflinePiece.Action {
       guard let w = away.window(at: p.time) else { return .ask }
@@ -231,10 +236,11 @@ public enum OfflinePlan {
       {
         resolved = .send(continues: w.submission, conversation: w.conversation)
       }
-      out.append(
-        OfflinePiece(
-          seqFirst: current[0].seq, seqLast: current[current.count - 1].seq, spans: spans,
-          action: resolved))
+      var piece = OfflinePiece(
+        seqFirst: current[0].seq, seqLast: current[current.count - 1].seq, spans: spans,
+        action: resolved)
+      piece.followsPrevious = currentFollows
+      out.append(piece)
       current = []
     }
     // Where the piece and its last span start, and their frames, as `close` will send them: the
@@ -258,14 +264,18 @@ public enum OfflinePlan {
           end.timeIntervalSince(pieceStart), Double(pieceFrames + p.frames.count) * frameSeconds)
         // A second of margin under the limit, which the server checks on both lengths. A time
         // going back (the clock set again) would put a span before the piece's start.
-        if a != currentAction || gap > config.offlinePieceGap || gap < 0
-          || length > maxSeconds - 1 || away.window(at: p.time) != away.window(at: last.time)
-        {
+        let apart =
+          a != currentAction || gap > config.offlinePieceGap || gap < 0
+          || away.window(at: p.time) != away.window(at: last.time)
+        if apart || length > maxSeconds - 1 {
           close()
           newSpan = true
+          nextFollows = !apart
         }
       }
       if current.isEmpty {
+        currentFollows = nextFollows
+        nextFollows = false
         currentAction = a
         pieceStart = start
         pieceFrames = 0

@@ -194,7 +194,7 @@ which on iOS replaced the Flutter plugin.
 | Connection | CoreBluetooth in the background, state restoration after iOS kills the app, reconnection with backoff, reading version and features, writing the time |
 | Audio | Frame reassembly, lost packet count, Opus decoding to PCM |
 | Forwarding | WebSocket to `audio_stream`, one connection per conversation, on-disk queue when the network is down |
-| Storage | Reads offline audio in chunks, saves each chunk as pieces on the phone (the last one kept aside to go on in the next chunk), deletes those without speech, advances the pendant's pointer past what is saved; or keeps or clears it, by the policy |
+| Storage | Reads offline audio in chunks, saves each chunk as pieces on the phone (the last one kept aside to go on in the next chunk), deletes those without speech, sends a piece cut only for its length as `continues` of the one before, advances the pendant's pointer past what is saved; or keeps or clears it, by the policy |
 | Gestures | Gesture recognition from firmware events, gesture-action map from the configuration |
 | Conversations | On-phone log of the conversations that went through here (start, end, state, bookmarks), 30 days, no audio |
 | Notes | Cutting the audio between open and close, checking there is voice, sending to the server (M10) |
