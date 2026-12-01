@@ -107,15 +107,24 @@ public enum LiveSegment {
   /// a second without frames: the pendant sends nothing in silence, and the server puts the
   /// silence back from the spans' times. A frame is received at its end, so a span starts one
   /// frame before its first.
-  public static func piece(_ header: Header, frames: [TimedFrame]) -> OfflinePiece? {
+  ///
+  /// Arrival times are not capture times: after a Bluetooth stall the frames held meanwhile
+  /// arrive in a burst. The frames come in order and last 20 ms each, so a span never starts
+  /// before the previous one ends, nor before `notBefore` (where the conversation's previous
+  /// piece ended): spans never overlap, and the piece's times are those of its frames.
+  public static func piece(
+    _ header: Header, frames: [TimedFrame], notBefore: Date? = nil
+  ) -> OfflinePiece? {
     guard !frames.isEmpty else { return nil }
     var spans: [OfflineSpan] = []
     var run: [TimedFrame] = []
+    var end = notBefore ?? .distantPast
     func flush() {
       guard let first = run.first else { return }
-      spans.append(
-        OfflineSpan(
-          at: first.at.addingTimeInterval(-OfflinePlan.frameSeconds), frames: run.map(\.frame)))
+      let at = max(first.at.addingTimeInterval(-OfflinePlan.frameSeconds), end)
+      let span = OfflineSpan(at: at, frames: run.map(\.frame))
+      spans.append(span)
+      end = at.addingTimeInterval(span.seconds)
       run = []
     }
     for f in frames {

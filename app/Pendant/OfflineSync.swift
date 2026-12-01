@@ -78,6 +78,8 @@ final class OfflineSync {
   /// Wakes the queue when a held piece's conversation stops going, and after a failure.
   private var wakeTask: Task<Void, Never>?
   private var retryTask: Task<Void, Never>?
+  /// Where the last live piece of each conversation ended: the next one never starts before.
+  private var liveEnds: [UUID: Date] = [:]
   /// Uploads failed in a row: each waits longer before the next try.
   private var failures = 0
   /// A read is being cut into pieces and checked for speech, off the main thread.
@@ -684,7 +686,10 @@ final class OfflineSync {
       return true
     }
     if manifest.pieces.contains(where: { $0.id == header.piece }) { return true }
-    guard let p = LiveSegment.piece(header, frames: frames) else { return true }
+    guard
+      let p = LiveSegment.piece(
+        header, frames: frames, notBefore: liveEnds[header.conversation])
+    else { return true }
     let piece = Piece(
       id: header.piece, key: LiveSegment.key(device: link.pendantID ?? "pendant", header: header),
       seqFirst: p.seqFirst, seqLast: p.seqLast, startedAt: p.startedAt, endedAt: p.endedAt,
@@ -697,6 +702,7 @@ final class OfflineSync {
       return false
     }
     manifest.pieces.append(piece)
+    liveEnds[header.conversation] = piece.endedAt
     save()
     enforceBound()
     log.record("livePiece", "\(piece.key), \(String(format: "%.1f", piece.seconds)) s")

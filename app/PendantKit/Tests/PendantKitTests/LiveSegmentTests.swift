@@ -48,6 +48,28 @@ private func frames(from seconds: Double, count: Int) -> [TimedFrame] {
     #expect(LiveSegment.piece(header, frames: []) == nil)
   }
 
+  @Test func keepsSpansApartAfterABurst() throws {
+    let header = LiveSegment.Header(piece: UUID(), conversation: UUID(), index: 1, seqFirst: 0)
+    // One second of speech, a stall of 1.5 s, then the 3 s held meanwhile arrive at once.
+    var all = frames(from: 0, count: 50)
+    all += (0..<150).map { i in
+      TimedFrame(at: t0.addingTimeInterval(2.5 + Double(i) * 0.000_1), frame: Data([1]))
+    }
+    // Then the next speech, two seconds after the burst arrived.
+    all += frames(from: 4.6, count: 50)
+    // The previous piece of the conversation ended a little after this one's first frame.
+    let notBefore = t0.addingTimeInterval(0.01)
+    let piece = try #require(LiveSegment.piece(header, frames: all, notBefore: notBefore))
+    #expect(piece.spans.count == 3)
+    #expect(piece.startedAt == notBefore)
+    for (a, b) in zip(piece.spans, piece.spans.dropFirst()) {
+      #expect(b.at >= a.at.addingTimeInterval(a.seconds))
+    }
+    let last = piece.spans[2]
+    #expect(abs(piece.endedAt.timeIntervalSince(last.at.addingTimeInterval(last.seconds))) < 0.001)
+    #expect(piece.endedAt.timeIntervalSince(piece.startedAt) >= piece.seconds - 0.001)
+  }
+
   @Test func closesASegmentAfterItsDurationOrWhenTheClockGoesBack() {
     let first = t0
     let last = t0.addingTimeInterval(30)
