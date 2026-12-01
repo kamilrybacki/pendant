@@ -478,6 +478,8 @@ final class AppModel {
     s.toSend = offline.pieces.filter { $0.state == .pending }
     s.asking = offline.pieces.filter { $0.state == .asking }
     s.rejected = offline.pieces.filter { $0.state == .rejected }
+    s.speechless = offline.pieces.filter { $0.state == .speechless }
+    s.speechlessDays = config.offlineSpeechlessDays
     s.problem = offline.problem
     s.lastSync = offline.lastSync
     s.deletedSeconds = offline.deletedSeconds

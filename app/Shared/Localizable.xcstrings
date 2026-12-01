@@ -30,6 +30,22 @@
         }
       }
     },
+    "%@ in %lld pieces" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ in %2$lld pieces"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ in %2$lld pezzi"
+          }
+        }
+      }
+    },
     "%@ in %lld pieces. %@" : {
       "localizations" : {
         "it" : {
@@ -946,6 +962,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Eliminare la conversazione delle %@?"
+          }
+        }
+      }
+    },
+    "Deleted after %lld days" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancellati dopo %lld giorni"
           }
         }
       }
@@ -2132,6 +2158,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Nessun server impostato."
+          }
+        }
+      }
+    },
+    "No speech heard" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nessuna voce"
           }
         }
       }
@@ -4120,6 +4156,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Chi ti sta davanti non vede che stai registrando"
+          }
+        }
+      }
+    },
+    "The phone heard no speech in these pieces, so it didn’t send them. They stay here for %lld days." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il telefono non ha sentito voce in questi pezzi, quindi non li ha inviati. Restano qui per %lld giorni."
           }
         }
       }

@@ -303,12 +303,15 @@ deduplication (not needed) and a separate conversation for every piece of an int
 The pendant writes to its memory at any sound, not only at speech: the first real download
 brought a night of clicks, one every 620 s, as 67 conversations of 90 s with 0.4 s of sound
 each. Before saving a piece the app runs it through the system's sound classifier
-(SoundAnalysis, on the phone) and deletes it under `offlineMinSpeech` seconds of speech (1 s
-at confidence 0.5). On 15 real pieces it found 1.5 to 104 s in those with speech, 0 to 1 s in
-noise, music and coughs; the threshold leans towards sending, since a deleted piece is gone
-from the pendant too, and a piece the classifier could not judge (an error, or far fewer
-windows than the audio holds) is sent. Only offline audio: a live conversation is opened and closed by the
-user, and an empty one is better hidden by the server from its transcript, for live and
-offline alike. Rejected: an energy threshold (a rustle of 34 s has more sound than a short
-sentence) and leaving it all to the server (it would transcribe every click first).
+(SoundAnalysis, on the phone); under `offlineMinSpeech` seconds of speech (1 s at confidence
+0.5) the piece is not sent but kept on the phone for `offlineSpeechlessDays` (7), where the
+user can send or delete it, then deleted. On 15 real pieces it found 1.5 to 104 s in those
+with speech, 0 to 1 s in noise, music and coughs. The phone holds the only copy, since the
+pendant frees what it sends: a guess decides what goes now, never what is lost, so the
+threshold leans towards sending and a piece the classifier could not judge (an error, or far
+fewer windows than the audio holds) is sent. Only offline audio: a live conversation is
+opened and closed by the user. Rejected: deleting at once (the first version: a whole
+download read as silence and nothing could be checked), an energy threshold (a rustle of
+34 s has more sound than a short sentence) and leaving it all to the server (it would
+transcribe every click first).
 

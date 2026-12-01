@@ -112,6 +112,9 @@ public struct Configuration: Codable, Equatable, Sendable {
   public var offlineMinSpeech: Double
   /// Confidence, 0 to 1, from which the system's sound classifier counts a second as speech.
   public var offlineSpeechConfidence: Double
+  /// Days a piece without speech stays on the phone, to send or delete, before it is deleted;
+  /// 0 deletes it at once.
+  public var offlineSpeechlessDays: Double
   /// Receive the transcripts the server announces and keep them with the conversations on the
   /// phone. Off, the app reads nothing back and forgets the transcripts it has.
   public var transcripts: Bool
@@ -209,6 +212,7 @@ public struct Configuration: Codable, Equatable, Sendable {
     offlineReadChunk = 1800
     offlineMinSpeech = 1
     offlineSpeechConfidence = 0.5
+    offlineSpeechlessDays = 7
     transcripts = true
     transcriptCheckFirst = 60
     transcriptCheckMax = 900
@@ -308,6 +312,7 @@ public struct Configuration: Codable, Equatable, Sendable {
     offlineMinSpeech = number(.offlineMinSpeech, d.offlineMinSpeech, 0...60)
     offlineSpeechConfidence = number(
       .offlineSpeechConfidence, d.offlineSpeechConfidence, 0.1...0.95)
+    offlineSpeechlessDays = number(.offlineSpeechlessDays, d.offlineSpeechlessDays, 0...30)
     transcripts = value(.transcripts, d.transcripts)
     transcriptCheckFirst = number(.transcriptCheckFirst, d.transcriptCheckFirst, 10...3600)
     transcriptCheckMax = number(.transcriptCheckMax, d.transcriptCheckMax, 60...7200)
@@ -370,6 +375,7 @@ public struct Configuration: Codable, Equatable, Sendable {
     try c.encode(offlineReadChunk, forKey: .offlineReadChunk)
     try c.encode(offlineMinSpeech, forKey: .offlineMinSpeech)
     try c.encode(offlineSpeechConfidence, forKey: .offlineSpeechConfidence)
+    try c.encode(offlineSpeechlessDays, forKey: .offlineSpeechlessDays)
     try c.encode(transcripts, forKey: .transcripts)
     try c.encode(transcriptCheckFirst, forKey: .transcriptCheckFirst)
     try c.encode(transcriptCheckMax, forKey: .transcriptCheckMax)
@@ -414,7 +420,8 @@ public struct Configuration: Codable, Equatable, Sendable {
     case resumeGrace, pendantName, appearance, displayStyle, accentStyle
     case transcripts, transcriptCheckFirst, transcriptCheckMax, transcriptGiveUp, deleteWaitMax
     case offlineDropPaused, offlineReadWhileRecording, offlinePieceGap, offlinePieceMax,
-      offlineReadChunk, offlineMinSpeech, offlineSpeechConfidence
+      offlineReadChunk, offlineMinSpeech, offlineSpeechConfidence,
+      offlineSpeechlessDays
     case probeTimeout, searchPatience, linkPatience, storageStopQuiet
   }
 }

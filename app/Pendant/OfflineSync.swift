@@ -33,6 +33,9 @@ final class OfflineSync {
       case asking
       /// The server refused it for good (422, 413): sending it again would fail again.
       case rejected
+      /// The phone heard no speech in it: kept for `offlineSpeechlessDays`, for the user to
+      /// send or delete, then deleted.
+      case speechless
     }
     let id: UUID
     let key: String
@@ -52,6 +55,8 @@ final class OfflineSync {
     /// Failed uploads so far, and the last reason.
     var attempts: Int
     var lastError: String?
+    /// When it was kept without speech, to delete it when its days are over.
+    var keptAt: Date?
 
     struct Span: Codable, Equatable {
       let at: Date
@@ -144,6 +149,7 @@ final class OfflineSync {
 
   /// Looks again: the ring was reported, the server introduced itself, recording stopped.
   func poke() {
+    purgeSpeechless()
     recoverRead()
     startReadIfDue()
     startUploads()
@@ -171,7 +177,21 @@ final class OfflineSync {
       save()
       startUploads()
     } else {
+      if manifest.pieces[i].state == .speechless {
+        manifest.speechlessSeconds += manifest.pieces[i].seconds
+      }
       delete(manifest.pieces[i], reason: "deleted by the user")
+    }
+  }
+
+  /// Deletes the pieces without speech whose days on the phone are over.
+  private func purgeSpeechless() {
+    let days = capture.config.offlineSpeechlessDays
+    let limit = Date().addingTimeInterval(-days * 86400)
+    for piece in manifest.pieces
+    where piece.state == .speechless && (piece.keptAt ?? .distantPast) < limit {
+      manifest.speechlessSeconds += piece.seconds
+      delete(piece, reason: "no speech, kept \(Int(days)) days")
     }
   }
 
@@ -383,20 +403,19 @@ final class OfflineSync {
     for (p, speech) in pieces {
       let follows = p.followsPrevious ? previous : nil
       previous = nil
-      if let speech, speech.seconds < config.offlineMinSpeech {
-        manifest.speechlessSeconds += p.seconds
-        log.record(
-          "offlineDeleted",
-          "\(p.seqFirst)-\(p.seqLast), \(speech.seconds) s of speech in \(speech.windows) windows, "
-            + "highest \(String(format: "%.2f", speech.maxConfidence))")
-        continue
-      }
+      let silent = speech.map { $0.seconds < config.offlineMinSpeech } ?? false
       if p.action != .discard, config.offlineMinSpeech > 0 {
-        log.record(
-          "offlineSpeech",
+        let heard =
           speech.map {
-            "\(p.seqFirst)-\(p.seqLast), \($0.seconds) s of speech in \($0.windows) windows"
-          } ?? "\(p.seqFirst)-\(p.seqLast), could not tell: kept")
+            "\($0.seconds) s of speech in \($0.windows) windows, highest "
+              + String(format: "%.2f", $0.maxConfidence)
+          } ?? "could not tell"
+        log.record("offlineSpeech", "\(p.seqFirst)-\(p.seqLast), \(heard)")
+      }
+      if silent, config.offlineSpeechlessDays == 0 {
+        manifest.speechlessSeconds += p.seconds
+        log.record("offlineDeleted", "\(p.seqFirst)-\(p.seqLast), no speech")
+        continue
       }
       switch p.action {
       case .discard:
@@ -411,12 +430,13 @@ final class OfflineSync {
           seqFirst: p.seqFirst, seqLast: p.seqLast, startedAt: p.startedAt, endedAt: p.endedAt,
           seconds: p.seconds,
           spans: p.spans.map { Piece.Span(at: $0.at, frames: $0.frames.count) },
-          continues: continuesID, after: follows, state: p.action == .ask ? .asking : .pending,
-          attempts: 0)
+          continues: continuesID, after: follows,
+          state: silent ? .speechless : p.action == .ask ? .asking : .pending, attempts: 0,
+          keptAt: silent ? Date() : nil)
         do {
           try OggOpus.file(frames: p.frames).write(to: audioURL(piece.id), options: .atomic)
           manifest.pieces.append(piece)
-          previous = piece.key
+          if piece.state == .pending { previous = piece.key }
         } catch {
           log.record("offlineSaveFailed", error.localizedDescription)
         }

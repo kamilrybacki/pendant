@@ -22,6 +22,9 @@ struct OfflineStatus: Equatable {
   var deletedSeconds: Double = 0
   /// Seconds deleted because they had no speech, in total.
   var speechlessSeconds: Double = 0
+  /// Pieces without speech kept on the phone, and for how many days.
+  var speechless: [OfflineSync.Piece] = []
+  var speechlessDays: Double = 7
   /// The server declares `offline`.
   var serverTakesOffline: Bool
 
@@ -90,6 +93,7 @@ struct OfflinePage: View {
   @Environment(AppModel.self) private var model
   @State private var deciding: OfflineSync.Piece?
   @State private var rejecting: OfflineSync.Piece?
+  @State private var decidingSpeechless = false
 
   var body: some View {
     @Bindable var model = model
@@ -191,6 +195,34 @@ struct OfflinePage: View {
               Button("Cancel", role: .cancel) {}
             } message: {
               Text("The app doesn’t know whether it was recording or paused at that time.")
+            }
+          }
+          if !s.speechless.isEmpty {
+            Button {
+              decidingSpeechless = true
+            } label: {
+              Row(
+                "No speech heard",
+                subtitle: "Deleted after \(Int(s.speechlessDays)) days",
+                value:
+                  "\(DurationFormat.words(s.speechless.reduce(0) { $0 + $1.seconds })) in \(s.speechless.count) pieces",
+                chevron: true)
+            }
+            .buttonStyle(.plain)
+            .confirmationDialog(
+              "No speech heard", isPresented: $decidingSpeechless, titleVisibility: .visible
+            ) {
+              Button("Send to the server") {
+                model.decideOffline(s.speechless.map(\.id), send: true)
+              }
+              Button("Delete", role: .destructive) {
+                model.decideOffline(s.speechless.map(\.id), send: false)
+              }
+              Button("Cancel", role: .cancel) {}
+            } message: {
+              Text(
+                "The phone heard no speech in these pieces, so it didn’t send them. They stay here for \(Int(s.speechlessDays)) days."
+              )
             }
           }
           Row("Last sent", value: s.lastSync.map { .verbatim(Clock.time($0)) } ?? "never")
