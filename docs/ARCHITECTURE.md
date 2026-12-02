@@ -348,6 +348,14 @@ range, an unknown one is ignored.
 Only the firmware values stay fixed (button timings, packet format, the versions whose
 protocol was read): they come from the firmware code, the app does not choose them.
 
+### Simulated pendant
+
+In a Debug build, `make sim-pendant` runs the capture path in the simulator against a real
+server: a scripted pendant feeds `DeviceLink` the bytes its radio would deliver, the network
+goes down at the one place sessions are made (`Network`), and everything in between is the
+app's code. It does not cover Bluetooth, the pendant's memory, iOS suspending the app or a real
+network's behaviour (`docs/features/simulated-pendant.md`).
+
 ## Server contract
 
 The protocol is in [PROTOCOL.md](PROTOCOL.md): a base every server implements (WebSocket,

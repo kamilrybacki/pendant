@@ -55,7 +55,7 @@ final class DeviceLink: NSObject {
   /// Whether audio notifications are on.
   private(set) var ready = false
   /// Whether a pendant is saved: the link reconnects to it by itself.
-  var hasSavedPendant: Bool { UserDefaults.standard.string(forKey: Self.savedPeripheralKey) != nil }
+  var hasSavedPendant: Bool { pendantID != nil }
 
   /// Called with true once audio notifications are on, with false at a disconnection.
   var onReadyChanged: ((Bool) -> Void)?
@@ -99,7 +99,17 @@ final class DeviceLink: NSObject {
   private var storageReadBegun = false
 
   /// The pendant's id on this phone, for the server to tell pendants apart.
-  var pendantID: String? { UserDefaults.standard.string(forKey: Self.savedPeripheralKey) }
+  var pendantID: String? {
+    #if DEBUG
+      if let simulation { return simulation.pendantID }
+    #endif
+    return UserDefaults.standard.string(forKey: Self.savedPeripheralKey)
+  }
+  #if DEBUG
+    /// The simulated pendant of a `-simulate` run, in place of the radio: the link then never
+    /// creates its central manager (docs/features/simulated-pendant.md).
+    @ObservationIgnored var simulation: SimulatedFirmware?
+  #endif
   /// Called when the characteristics a setting writes become available.
   var onSettingsAvailable: (() -> Void)?
 
@@ -136,6 +146,13 @@ final class DeviceLink: NSObject {
   /// Creates the central manager, which asks the Bluetooth permission the first time.
   func start() {
     guard central == nil else { return }
+    #if DEBUG
+      if simulation != nil {
+        // A saved pendant out of range: the scenario connects it.
+        if phase == .idle { phase = .connecting }
+        return
+      }
+    #endif
     phase = .starting
     central = CBCentralManager(
       delegate: self, queue: nil,
@@ -425,6 +442,12 @@ final class DeviceLink: NSObject {
   }
 
   private func read(_ uuid: String) {
+    #if DEBUG
+      if let simulation {
+        simulation.read(uuid)
+        return
+      }
+    #endif
     guard let peripheral, let c = characteristic(uuid) else { return }
     peripheral.readValue(for: c)
   }
@@ -432,6 +455,9 @@ final class DeviceLink: NSObject {
   /// Writes to a characteristic; false when it is not available.
   @discardableResult
   private func write(_ data: Data, to uuid: String) -> Bool {
+    #if DEBUG
+      if let simulation { return simulation.written(data, to: uuid) }
+    #endif
     guard let peripheral, let c = characteristic(uuid) else {
       log.record("writeSkipped", "\(uuid) not available")
       return false
@@ -466,15 +492,21 @@ final class DeviceLink: NSObject {
     }
   }
 
-  private func handle(_ value: Data, from c: CBCharacteristic) {
-    switch c.uuid.uuidString {
+  /// The largest audio payload of a notification on this connection: the firmware cuts a frame
+  /// at MTU - 3 bytes, the same limit iOS reports for writes.
+  private var audioPieceLimit: Int? {
+    #if DEBUG
+      if let simulation { return simulation.audioPieceLimit }
+    #endif
+    return peripheral?.maximumWriteValueLength(for: .withoutResponse)
+  }
+
+  private func handle(_ value: Data, from uuid: String) {
+    switch uuid {
     case OmiGatt.Audio.data:
       guard let packet = AudioPacket(value) else { return }
       audio.record(packet)
-      if let peripheral {
-        // The firmware cuts a frame at MTU - 3 bytes, the same limit iOS reports for writes.
-        onAudio?(packet, peripheral.maximumWriteValueLength(for: .withoutResponse))
-      }
+      if let limit = audioPieceLimit { onAudio?(packet, limit) }
       logPeriodicStats()
     case OmiGatt.Button.event:
       guard let event = ButtonEvent(value) else { return }
@@ -751,7 +783,7 @@ extension DeviceLink: CBPeripheralDelegate {
         return
       }
       guard let value = characteristic.value else { return }
-      handle(value, from: characteristic)
+      handle(value, from: characteristic.uuid.uuidString)
     }
   }
 
@@ -765,3 +797,41 @@ extension DeviceLink: CBPeripheralDelegate {
     }
   }
 }
+
+#if DEBUG
+  // MARK: Simulated pendant
+
+  extension DeviceLink {
+    /// The simulated pendant connects: what a connection does once the radio has found the
+    /// characteristics, with the values the firmware gives (`setUp`, and the notification states
+    /// that settle the memory and make the link ready).
+    func simulatedConnect(_ values: [(uuid: String, value: Data)]) {
+      phase = .connected
+      connectedSince = Date()
+      log.record("connected", "\(pendantID ?? "?"), simulated")
+      for (uuid, value) in values { handle(value, from: uuid) }
+      onSettingsAvailable?()
+      log.record("timeSync", ISO8601DateFormatter().string(from: Date()))
+      settleStorage()
+      setReady(true)
+    }
+
+    /// The simulated pendant goes out of range, as `didDisconnectPeripheral` reports it; the
+    /// link waits for it as for a pending connection.
+    func simulatedDisconnect() {
+      let duration =
+        connectedSince.map { String(format: "%.0f s", Date().timeIntervalSince($0)) } ?? "?"
+      log.record(
+        "disconnected",
+        "after \(duration), audio received \(audio.received) lost \(audio.lost), simulated")
+      resetSession()
+      setReady(false)
+      phase = .connecting
+    }
+
+    /// A notification of the simulated pendant, as the radio delivers it.
+    func simulatedNotification(_ value: Data, from uuid: String) {
+      handle(value, from: uuid)
+    }
+  }
+#endif

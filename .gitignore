@@ -26,3 +26,6 @@ app/.screens/
 app/PendantWidgets/Info.plist
 app/Pendant/Pendant.entitlements
 app/PendantWidgets/PendantWidgets.entitlements
+
+# Runs of the simulated pendant and their generated audio
+app/.simulation/

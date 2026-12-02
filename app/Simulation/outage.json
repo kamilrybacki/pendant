@@ -1,0 +1,18 @@
+{
+  "drainTimeout": 600,
+  "steps": [
+    {"do": "connect"},
+    {"do": "tap", "gesture": "double"},
+    {"do": "play", "seconds": 70},
+    {"do": "network", "state": "down"},
+    {"do": "play", "seconds": 180},
+    {"do": "network", "state": "up"},
+    {"do": "disconnect"},
+    {"do": "wait", "seconds": 20},
+    {"do": "connect"},
+    {"do": "play", "seconds": 30},
+    {"do": "wait", "seconds": 15},
+    {"do": "play", "seconds": 10},
+    {"do": "tap", "gesture": "double"}
+  ]
+}

@@ -46,6 +46,10 @@ firmware updates. The earlier DIY pendant on ESP32-S3 is superseded and lives in
   theme. To review a UI, compare it with the mockup `concept-b-app.html`. After a visible
   change to a scene the README shows, `make readme-images` shoots them again into
   `docs/images/` (`README_SCENES` in the Makefile); a new demo text needs both languages.
+- Simulated pendant, from `app/`: `make sim-pendant SERVER_WS=<url> TOKEN_FILE=<file>` plays
+  a scenario (`SCENARIO=`, default `Simulation/outage.json`) in the simulator against that
+  server; never the production server without the maintainer's go-ahead
+  (`docs/features/simulated-pendant.md`).
 - Prototype: `PROBE_TOKEN=<token> uv run prototype/omi_stt_probe.py` (listens on
   127.0.0.1:8765, writes WAV and `events.jsonl` to `prototype/recordings/`).
 - Exposing it to the iPhone: `cloudflared tunnel --url http://localhost:8765`, then in the app

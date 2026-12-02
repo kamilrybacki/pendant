@@ -14,7 +14,7 @@ DEVICE ?= $(shell xcrun devicectl list devices --json-output /dev/stdout 2>/dev/
 
 .DEFAULT_GOAL := help
 .PHONY: help project build install run test lint format check strings credentials logs devices clean \
-	sim screens readme-images icon reading
+	sim sim-build sim-pendant screens readme-images icon reading
 
 help: ## List the commands
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -120,16 +120,40 @@ SIM_LANG := $(filter en it,$(LANG))
 SIM_LOCALE := $(if $(filter it,$(SIM_LANG)),it_IT,en_US)
 LANG_ARGS := $(if $(SIM_LANG),-AppleLanguages "($(SIM_LANG))" -AppleLocale $(SIM_LOCALE))
 
-sim: project ## Build for the simulator and launch a demo scene: SCENE=home.rec THEME=casio.orange LANG=en
+sim-build: project
 	@test -n "$(SIM_ID)" || (echo "No simulator $(SIMULATOR)" && exit 1)
 	xcodebuild -project Pendant.xcodeproj -scheme Pendant -destination 'id=$(SIM_ID)' \
 		-derivedDataPath $(DERIVED)/sim CURRENT_PROJECT_VERSION=$(BUILD_NUMBER) -quiet build
 	python3 ../scripts/catalogs.py sync $(DERIVED)/sim
 	xcrun simctl boot $(SIM_ID) 2>/dev/null || true
 	xcrun simctl bootstatus $(SIM_ID) -b >/dev/null
+
+sim: sim-build ## Build for the simulator and launch a demo scene: SCENE=home.rec THEME=casio.orange LANG=en
 	xcrun simctl install $(SIM_ID) $(SIM_APP)
 	xcrun simctl launch --terminate-running-process $(SIM_ID) $(BUNDLE_ID) -demo $(or $(SCENE),home.rec) \
 		$(if $(THEME),-theme $(THEME)) $(LANG_ARGS)
+
+# The simulated pendant (docs/features/simulated-pendant.md): a scenario played in the simulator
+# against a real server. Runs, and the generated sample audio, go to app/.simulation.
+SIM_RUNS := .simulation
+SAMPLE_AUDIO := $(SIM_RUNS)/sample.ogg
+SCENARIO ?= Simulation/outage.json
+AUDIO ?= $(SAMPLE_AUDIO)
+
+$(SAMPLE_AUDIO): Simulation/simulate.py
+	python3 -I Simulation/simulate.py audio $@
+
+sim-pendant: sim-build $(filter $(SAMPLE_AUDIO),$(AUDIO)) ## Play a scenario with a simulated pendant: SERVER_WS=<url> TOKEN_FILE=<file> [SCENARIO=<json> AUDIO=<ogg> KEEP=1]
+	@test -n "$(SERVER_WS)" || (echo "Needs SERVER_WS=wss://<server>/api/audio-stream/ws" && exit 1)
+	@test -f "$(TOKEN_FILE)" || (echo "Needs TOKEN_FILE=<token file>" && exit 1)
+	@test -f "$(SCENARIO)" || (echo "No scenario $(SCENARIO)" && exit 1)
+	@test -f "$(AUDIO)" || (echo "No audio $(AUDIO)" && exit 1)
+	@# A fresh install each run, so a run starts from nothing left by the last; KEEP=1 keeps it.
+	$(if $(KEEP),,xcrun simctl uninstall $(SIM_ID) $(BUNDLE_ID))
+	xcrun simctl install $(SIM_ID) $(SIM_APP)
+	@python3 -I Simulation/simulate.py run --sim $(SIM_ID) --bundle $(BUNDLE_ID) \
+		--server "$(SERVER_WS)" --token-file "$(TOKEN_FILE)" --scenario "$(SCENARIO)" \
+		--audio "$(AUDIO)" --out $(SIM_RUNS)/runs
 
 SHOTS ?= .screens
 # A scene still launching shoots a blank screen, a PNG under this size in bytes: it is taken again.

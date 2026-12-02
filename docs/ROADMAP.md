@@ -32,14 +32,15 @@ hours is still to be measured in use (`ARCHITECTURE.md #Pendant checks`).
 - [ ] M9b Conversations in confirmed pieces (`pieces`, DECISIONS 2026-12-01): the app side is
   done (1/12): segments on the phone, one queue with the memory's pieces, `continues` and `more`
   resolved at upload, the mode from the `Hello` over HTTP, one server status, a bound of 72 h.
-  Tested in PendantKit and in the simulator's screens. Still to do: deploy the Nexus side, then
-  check on the phone a conversation across a network drop, an app killed mid-conversation and
-  a disconnection that resumes, and the metadata Nexus receives. Known limit: changing server
-  while pieces wait sends them to the new server with the old server's `continues`; after a
-  Bluetooth stall the times of live audio run ahead of real time by the length of the stall
-  until the next pause; deleting a conversation whose first piece never reached the server may
-  upload it before deleting it; a recovered segment that cannot be kept spends its index but
-  not its frame count.
+  Tested in PendantKit, in the simulator's screens, and end to end with a simulated pendant
+  against a local stub (2/12, `docs/features/simulated-pendant.md`). Still to do: deploy the
+  Nexus side, a simulated run against it, then check on the phone a conversation across a
+  network drop, an app killed mid-conversation and a disconnection that resumes, and the
+  metadata Nexus receives. Known limit: changing server while pieces wait sends them to the new
+  server with the old server's `continues`; after a Bluetooth stall the times of live audio run
+  ahead of real time by the length of the stall until the next pause; deleting a conversation
+  whose first piece never reached the server may upload it before deleting it; a recovered
+  segment that cannot be kept spends its index but not its frame count.
 - [ ] M10 Notes by taps: opening and closing, voice check, sent to the server as a note.
 
 After M10, two weeks of use, then the choice: keep Omi (and the $99 Apple account) or switch to

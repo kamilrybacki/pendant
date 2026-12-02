@@ -363,3 +363,14 @@ on the phone is bounded (`pendingAudioHours`, 72 h). Rejected: only a longer ser
 no confirmation, still the arrival time, still lost on an app death), and the stream with
 confirmations (acknowledged frames and a resend window on the WebSocket: a second protocol to
 maintain beside the memory's upload, which already has keys, real times and confirmation).
+
+## 2026-12-02 A simulated pendant enters below the radio, the outage at the sessions
+
+The capture path runs in the simulator from a scenario (`docs/features/simulated-pendant.md`).
+The simulated pendant hands `DeviceLink` raw notification bytes through the handler
+CoreBluetooth's callbacks use, so packet parsing, frame assembly and the gesture map run too.
+The network goes down in a `URLProtocol` carried by every session, made in one place, failing
+requests as airplane mode does. Rejected: feeding frames to `CaptureCoordinator` (skips the
+link), a proxy or the Mac's own network (not driven by the scenario's clock, and it would cut
+the Mac), and any branch in the upload or stream logic. Debug only, off unless launched with
+`-simulate`: a Release build has none of it.

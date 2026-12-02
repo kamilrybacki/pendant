@@ -231,6 +231,11 @@ final class AppModel {
       (probing, probeOutcome) = demo.probeShown
       return
     }
+    #if DEBUG
+      // `-simulate <folder>`: a simulated pendant in place of the radio, before anything asks
+      // the link for its pendant (docs/features/simulated-pendant.md).
+      let simulation = PendantSimulation.prepare(link: link, log: log)
+    #endif
     if let outcome = Credentials.importBootstrap() { log.record("credentials", outcome) }
     credentials = Credentials.load()
     // An install from before the first-launch flow has a pendant and a server already.
@@ -251,6 +256,9 @@ final class AppModel {
     transcripts.poke()
     hello.refresh()
     startPublishing()
+    #if DEBUG
+      simulation?.start(model: self)
+    #endif
   }
 
   // MARK: Derived state
