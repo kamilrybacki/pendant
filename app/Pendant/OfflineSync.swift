@@ -74,7 +74,7 @@ final class OfflineSync {
   var serverInfo: ServerInfo {
     didSet { if oldValue.supports(.offline) != serverInfo.supports(.offline) { poke() } }
   }
-  private let session = URLSession(configuration: .ephemeral)
+  private let session = Network.session(.ephemeral)
   private var readFile: FileHandle?
   private var readStart: UInt64 = 0
   private var readEnd: UInt64 = 0

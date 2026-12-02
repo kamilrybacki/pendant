@@ -31,7 +31,7 @@ final class HelloClient {
   /// The settings, kept current by the model.
   var config: Configuration
   private let log: ProbeLog
-  private let session = URLSession(configuration: .ephemeral)
+  private let session = Network.session(.ephemeral)
   private var task: Task<Void, Never>?
   private var failures = 0
   /// Seconds an attempt may take before it counts as unanswered.

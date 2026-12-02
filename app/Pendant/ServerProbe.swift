@@ -17,7 +17,7 @@ final class ServerProbe: NSObject, URLSessionWebSocketDelegate {
 
   override init() {
     super.init()
-    session = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: .main)
+    session = Network.session(.ephemeral, delegate: self, delegateQueue: .main)
   }
 
   /// The outcome of one attempt with these credentials, unreachable after `timeout` seconds

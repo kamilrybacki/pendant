@@ -69,7 +69,7 @@ final class StreamUplink: NSObject {
     self.health = health
     self.spool = FrameSpool(capacity: config.spoolFrames)
     super.init()
-    session = URLSession(configuration: .default, delegate: self, delegateQueue: .main)
+    session = Network.session(.default, delegate: self, delegateQueue: .main)
   }
 
   /// Starts a conversation.

@@ -13,7 +13,7 @@ import PendantKit
 final class SubmissionClient {
   private let capture: CaptureCoordinator
   private let log: ProbeLog
-  private let session = URLSession(configuration: .ephemeral)
+  private let session = Network.session(.ephemeral)
   private var loop: Task<Void, Never>?
   /// Seconds a read may take before it counts as unanswered.
   private static let timeout: TimeInterval = 20
