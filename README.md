@@ -70,8 +70,8 @@
 
 The Omi pendant is a good microphone to wear, but its app sends every conversation to Omi's
 cloud. pendant replaces that app: it talks to the pendant over Bluetooth, decodes the audio on
-the phone and sends it over a WebSocket to a server you choose, where it is kept and
-transcribed. The phone keeps audio only while the network is down.
+the phone and sends it to a server you choose, where it is kept and transcribed. The phone
+keeps audio only until the server has it.
 
 - Recording only on request: every connection starts paused, a double tap on the pendant
   starts and stops a conversation, a single tap marks a moment.
@@ -81,6 +81,9 @@ transcribed. The phone keeps audio only while the network is down.
   bookmarks in place and a search.
 - What the pendant records away from the phone is downloaded when it comes back and sent to
   the server; what it recorded while you had paused is deleted.
+- With a server that takes them, conversations travel in pieces of about a minute, each kept
+  on the phone until the server confirms it: a network that drops loses nothing and splits
+  nothing.
 - A warning when the pendant is on without recording, since that drains its battery.
 - Themes for the recorder display, light and dark.
 
@@ -91,7 +94,7 @@ The interface is in English and Italian, following the phone's language.
 ```mermaid
 flowchart LR
   P["Omi CV1 pendant"] -- "Bluetooth, Opus" --> A["pendant app<br>on the iPhone"]
-  A -- "WebSocket, PCM" --> S["your server"]
+  A -- "WebSocket, PCM<br>or pieces, HTTP" --> S["your server"]
   S -- "transcripts" --> A
   P -. "its memory, back in range" .-> A
   A -. "offline pieces, HTTP" .-> S
@@ -99,7 +102,8 @@ flowchart LR
 
 Each copy of the audio is deleted only once the next one holds it: the pendant's memory once
 the bytes are on the phone, the phone's once the server has them. Without network the live
-audio waits in a queue of configurable length. Details in the
+audio waits on the phone: in a queue of configurable length when it streams, in files until
+the server confirms each piece when it travels in pieces. Details in the
 [architecture](docs/ARCHITECTURE.md).
 
 ## Requirements
@@ -109,9 +113,9 @@ audio waits in a queue of configurable length. Details in the
 - An iPhone on iOS 26 and a Mac with Xcode; a free Apple account is enough, but the app then
   expires after 7 days.
 - A server that speaks [the protocol](docs/PROTOCOL.md): at the least PCM frames over a
-  WebSocket with a token and `CloseStream` to end a conversation; transcripts back, deletion
-  and the pendant's offline audio are additions a server declares. The maintainer runs it on
-  Nexus, a personal data platform.
+  WebSocket with a token and `CloseStream` to end a conversation; transcripts back, deletion,
+  the pendant's offline audio and conversations in pieces are additions a server declares.
+  The maintainer runs it on Nexus, a personal data platform.
 
 ## Install
 
@@ -129,13 +133,16 @@ walks through Bluetooth, pairing the pendant, the server address and token, and 
 
 Other commands: `make help`. Without an iPhone, `make sim SCENE=home.rec` opens the app in the
 simulator on a demo scene (`THEME=casio.orange` and `LANG=en` pick theme and language,
-`SIMULATOR=<name>` the simulator), `make readme-images` shoots the screenshots above, and
-`make test` runs the logic tests.
+`SIMULATOR=<name>` the simulator), `make readme-images` shoots the screenshots above,
+`make sim-pendant SERVER_WS=<url> TOKEN_FILE=<file>` plays a scenario with a simulated pendant
+in the simulator against a server ([simulated pendant](docs/features/simulated-pendant.md)),
+and `make test` runs the logic tests.
 
 ## Status
 
 In daily use since November 2026 (milestone M7). The pendant's offline memory (M9) is done on
-both sides and being checked on real downloads; next, the pendant's state reported to the
+both sides and being checked on real downloads; conversations in confirmed pieces (M9b) are
+done in the app and wait for the server's side; next, the pendant's state reported to the
 server (M8). See the [roadmap](docs/ROADMAP.md).
 
 ## Documentation

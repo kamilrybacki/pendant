@@ -18,10 +18,12 @@ firmware updates. The earlier DIY pendant on ESP32-S3 is superseded and lives in
 - `docs/PROTOCOL.md`: the server protocol, base and additions, for anyone writing a server.
   A change to it goes there first, then into the app and the server.
 - `docs/DECISIONS.md`: choices made and why (superseded ones in `docs/decisions-archive.md`).
-  `docs/ROADMAP.md`: milestones and open questions.
+  `docs/ROADMAP.md`: milestones and open questions; `docs/BACKLOG.md`: open work no milestone
+  takes up yet, known limits included.
 - `docs/CONVENTIONS.md`: code and prose rules, language, glossary.
-- `docs/features/`: one feature per file (system controls). `docs/concepts/`: the HTML mockups
-  of the UI; `docs/concepts/inspo/` is downloaded inspiration, not versioned.
+- `docs/features/`: one feature per file (system controls, simulated pendant).
+  `docs/concepts/`: the HTML mockups of the UI; `docs/concepts/inspo/` is downloaded
+  inspiration, not versioned.
 - `app/`: the iOS app. `project.yml` (XcodeGen), `Pendant/` the app target, `PendantKit/` the
   logic package, `PendantWidgets/` the extension (controls and Live Activity), `Shared/` the
   code of both (theme, intents, Live Activity views), `Icon/` the icon's SVG sources

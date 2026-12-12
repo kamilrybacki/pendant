@@ -18,8 +18,8 @@ remain in `docs/archive/`.
 ## Flow
 
 ```
-Omi ──BLE, Opus 16 kHz──> pendant app (iPhone) ──wss──> Nexus audio_stream ──> transcription
-     <── time, vibration,         │                       (session = connection)
+Omi ──BLE, Opus 16 kHz──> pendant app (iPhone) ──wss or https──> Nexus audio_stream ──> transcription
+     <── time, vibration,         │                              (stream, or pieces)
          storage commands         └──> Nexus: pendant state, heartbeat, notes
 ```
 
@@ -522,7 +522,8 @@ Still open:
   after killing it. To be measured in real use.
 - Microphone gain at `0`: after the change packets still weighed about 80 B, but without a
   comparison between speech and silence it is unknown whether it is a mute or just -20 dB.
-- Reading storage: format of the 440-byte blocks and time to download an hour.
+- Reading storage: the format of the 440-byte blocks is checked on a real dump (M9); the time
+  to download an hour is still to be measured.
 - How often the pendant turns on by itself in a pocket.
 
 ## Risks

@@ -50,7 +50,8 @@ text names the English label.
 | Italian | English | Notes |
 |---|---|---|
 | ciondolo | pendant | |
-| conversazione | conversation | one connection to the server |
+| conversazione | conversation | from resume to pause; streamed, one connection to the server |
+| pezzo, conversazione a pezzi | piece, conversation in pieces | audio uploaded until the server confirms it (`pieces`, `PROTOCOL.md`) |
 | segnalibro, segnare un momento | bookmark, mark a moment | |
 | pausa, ripresa | pause, resume | |
 | grazia | grace period | how long the server keeps an interrupted session |

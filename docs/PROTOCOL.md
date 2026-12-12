@@ -224,8 +224,8 @@ again never brings a deleted conversation back.
 | 401 | Token | Waits and tries again |
 | 409 | The same key is still being processed | Tries again after `Retry-After` |
 | 411 | No `Content-Length` | (the app always sends it) |
-| 413 | Piece too long: over `offline_max_seconds` in real time (`ended_at - started_at`) or in audio (frames × 20 ms), or a body over the server's size limit (Nexus: 32 MB) | Keeps it as refused, for the user to delete |
-| 422 | Malformed, with the reason in `{"error": {"message": …}}`: missing or too long key (over 255 characters), the same key with different metadata, an Ogg that is not Opus or whose length differs from the spans by more than a second, a time without a zone, `ended_at` not after `started_at`, `seq_last` before `seq_first`, a span outside `[started_at, ended_at]` (with a second of tolerance) | Keeps it as refused, for the user to delete |
+| 413 | Piece too long: over `offline_max_seconds` in real time (`ended_at - started_at`) or in audio (frames × 20 ms), or a body over the server's size limit (Nexus: 32 MB) | Keeps it as refused, for the user to send again or delete |
+| 422 | Malformed, with the reason in `{"error": {"message": …}}`: missing or too long key (over 255 characters), the same key with different metadata, an Ogg that is not Opus or whose length differs from the spans by more than a second, a time without a zone, `ended_at` not after `started_at`, `seq_last` before `seq_first`, a span outside `[started_at, ended_at]` (with a second of tolerance) | Keeps it as refused, for the user to send again or delete |
 
 Only 413 and 422 refuse a piece. To any other answer, a redirect included, the app waits and
 tries again with the same key: a proxy in front of the server answers 404 or 502 while the

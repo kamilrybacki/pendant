@@ -70,8 +70,8 @@
 
 Il ciondolo Omi è un buon microfono da indossare, ma la sua app manda ogni conversazione al
 cloud di Omi. pendant sostituisce quell'app: parla col ciondolo via Bluetooth, decodifica
-l'audio sul telefono e lo manda su un WebSocket a un server scelto da te, dove viene conservato
-e trascritto. Il telefono tiene l'audio solo finché manca la rete.
+l'audio sul telefono e lo manda a un server scelto da te, dove viene conservato e trascritto.
+Il telefono tiene l'audio solo finché il server non ce l'ha.
 
 - Registra solo quando lo chiedi: ogni collegamento parte in pausa, un doppio tocco sul
   ciondolo apre e chiude una conversazione, un tocco singolo segna un momento.
@@ -81,6 +81,9 @@ e trascritto. Il telefono tiene l'audio solo finché manca la rete.
   loro posto e la ricerca.
 - Quello che il ciondolo registra lontano dal telefono viene scaricato quando torna e mandato
   al server; quello registrato mentre eri in pausa viene cancellato.
+- Con un server che le accetta, le conversazioni viaggiano in pezzi di circa un minuto, e
+  ognuno resta sul telefono finché il server non lo conferma: se la rete cade non si perde
+  niente e la conversazione non si spezza.
 - Un avviso quando il ciondolo è acceso senza registrare, perché così consuma batteria.
 - Temi per il display del registratore, in chiaro e in scuro.
 
@@ -91,7 +94,7 @@ L'interfaccia è in inglese e in italiano, secondo la lingua del telefono.
 ```mermaid
 flowchart LR
   P["ciondolo Omi CV1"] -- "Bluetooth, Opus" --> A["app pendant<br>sull'iPhone"]
-  A -- "WebSocket, PCM" --> S["il tuo server"]
+  A -- "WebSocket, PCM<br>o pezzi, HTTP" --> S["il tuo server"]
   S -- "trascrizioni" --> A
   P -. "la sua memoria, al ritorno" .-> A
   A -. "pezzi offline, HTTP" .-> S
@@ -99,7 +102,8 @@ flowchart LR
 
 Ogni copia dell'audio si cancella solo quando la successiva ce l'ha: la memoria del ciondolo
 quando i byte sono sul telefono, quella del telefono quando li ha il server. Senza rete l'audio
-dal vivo aspetta in una coda di lunghezza configurabile. I dettagli sono
+dal vivo aspetta sul telefono: in una coda di lunghezza configurabile quando va in streaming, in
+file finché il server non conferma ogni pezzo quando viaggia a pezzi. I dettagli sono
 nell'[architettura](docs/ARCHITECTURE.md).
 
 ## Requisiti
@@ -110,8 +114,9 @@ nell'[architettura](docs/ARCHITECTURE.md).
   scade dopo 7 giorni.
 - Un server che parli [il protocollo](docs/PROTOCOL.md): come minimo frame PCM su un
   WebSocket con un token e `CloseStream` per chiudere una conversazione; trascrizioni di
-  ritorno, cancellazione e audio offline del ciondolo sono aggiunte che il server dichiara.
-  Chi mantiene il progetto lo fa girare su Nexus, una piattaforma dati personale.
+  ritorno, cancellazione, audio offline del ciondolo e conversazioni a pezzi sono aggiunte che
+  il server dichiara. Chi mantiene il progetto lo fa girare su Nexus, una piattaforma dati
+  personale.
 
 ## Installazione
 
@@ -129,14 +134,18 @@ fra Bluetooth, abbinamento del ciondolo, indirizzo e token del server, notifiche
 
 Gli altri comandi: `make help`. Senza iPhone, `make sim SCENE=home.rec` apre l'app nel
 simulatore su una scena demo (`THEME=casio.orange` e `LANG=it` scelgono tema e lingua,
-`SIMULATOR=<nome>` il simulatore), `make readme-images` scatta le schermate qui sopra, e
-`make test` lancia i test della logica.
+`SIMULATOR=<nome>` il simulatore), `make readme-images` scatta le schermate qui sopra,
+`make sim-pendant SERVER_WS=<url> TOKEN_FILE=<file>` fa girare uno scenario con un ciondolo
+simulato nel simulatore, contro un server
+([ciondolo simulato](docs/features/simulated-pendant.md), in inglese), e `make test` lancia i
+test della logica.
 
 ## Stato
 
 In uso ogni giorno da novembre 2026 (milestone M7). La memoria offline del ciondolo (M9) è
-fatta da entrambe le parti e si sta verificando sugli scaricamenti veri; il prossimo passo è lo
-stato del ciondolo mandato al server (M8). Vedi la [roadmap](docs/ROADMAP.md).
+fatta da entrambe le parti e si sta verificando sugli scaricamenti veri; le conversazioni in
+pezzi confermati (M9b) sono fatte nell'app e aspettano la parte del server; il prossimo passo è
+lo stato del ciondolo mandato al server (M8). Vedi la [roadmap](docs/ROADMAP.md).
 
 ## Documentazione
 
