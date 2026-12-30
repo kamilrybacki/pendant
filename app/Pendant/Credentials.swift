@@ -35,7 +35,7 @@ struct Credentials: Codable, Equatable {
   /// A read of the server with the same token as the stream, in the header.
   func get(_ url: URL, timeout: TimeInterval) -> URLRequest {
     var request = URLRequest(url: url, timeoutInterval: timeout)
-    request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+    authorize(&request)
     request.setValue("application/json", forHTTPHeaderField: "Accept")
     return request
   }
@@ -67,9 +67,22 @@ struct Credentials: Codable, Equatable {
       components?.queryItems = [URLQueryItem(name: "language", value: language)]
     }
     var request = URLRequest(url: components?.url ?? url)
-    // The header keeps the token out of URLs, which proxies log.
-    request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+    authorize(&request)
     return request
+  }
+
+  /// Puts the token in the header, which keeps it out of URLs: proxies log those.
+  ///
+  /// Behind Cloudflare Access the saved token has three parts, `<token>:<client id>:<client secret>`:
+  /// the server's own token and the service token that Cloudflare asks for.
+  private func authorize(_ request: inout URLRequest) {
+    let parts = token.split(separator: ":").map(String.init)
+    let behindAccess = parts.count == 3
+    request.setValue(
+      "Bearer \(behindAccess ? parts[0] : token)", forHTTPHeaderField: "Authorization")
+    guard behindAccess else { return }
+    request.setValue(parts[1], forHTTPHeaderField: "CF-Access-Client-Id")
+    request.setValue(parts[2], forHTTPHeaderField: "CF-Access-Client-Secret")
   }
 
   /// The saved credentials, if any.

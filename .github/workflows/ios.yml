@@ -1,0 +1,41 @@
+# Builds the app without a signature, for whoever has no Mac.
+name: iPhone app
+on:
+  push:
+    branches: [cloudflare-access]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Does it send the right headers
+        run: |
+          swiftc -o "$RUNNER_TEMP/headers" check/main.swift app/Pendant/Credentials.swift
+          "$RUNNER_TEMP/headers"
+      - name: Build
+        run: |
+          brew install -q xcodegen
+          cd app
+          cp Local.xcconfig.example Local.xcconfig
+          xcodegen generate -q
+          xcodebuild -project Pendant.xcodeproj -scheme Pendant -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath .derived -quiet build CODE_SIGNING_ALLOWED=NO
+      - name: Pack
+        run: |
+          cd app
+          app=.derived/Build/Products/Release-iphoneos/Pendant.app
+          # Signed for nobody, only so that the program that installs it sees which rights the app wants.
+          codesign -f -s - --entitlements PendantWidgets/PendantWidgets.entitlements "$app"/PlugIns/*.appex
+          codesign -f -s - --entitlements Pendant/Pendant.entitlements "$app"
+          mkdir Payload && cp -R "$app" Payload/ && zip -qry "$GITHUB_WORKSPACE/Pendant.ipa" Payload
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Pendant-ipa
+          path: Pendant.ipa
+          retention-days: 30
